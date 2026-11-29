@@ -1,0 +1,621 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ferris Wheel · Live Operator</title><style>html{color-scheme:light dark}body{max-width:1120px;margin:16px auto;padding:0 12px;font-family:system-ui}nav{margin-bottom:8px}a{color:LinkText}</style></head><body><nav><a href="/">Wheel preview</a> · <a target="_blank" rel="noopener" href="https://app.notion.com/p/427282fb7665813b8d5bf020f94a30ca">Notion records</a></nav><section id="wheel-operator" aria-label="Ferris Wheel operator prototype">
+  <header class="op-header">
+    <div><h2>Ferris Wheel Operator</h2><p>Operator console · Notion database</p></div>
+    <button type="button" id="wo-reset">Restart demo</button>
+  </header>
+  <div class="op-layout">
+  <section class="op-left" aria-label="Park and operator controls">
+  <div class="op-load">
+    <button type="button" id="wo-add">Add rider at booth</button>
+    <button type="button" id="wo-batch">Queue 6 checked riders</button>
+    <label>Follow rider <select id="wo-person"></select></label>
+  </div>
+  <ol id="wo-stages" aria-label="Rider journey"></ol>
+  <figure class="op-park">
+    <canvas id="wo-park" width="352" height="144" role="img" aria-label="Pixel-art Ferris Wheel park"></canvas>
+    <figcaption>
+      <span>Ticket booth · Ticket check · Main queue · Wheel · Exit</span>
+      <strong id="wo-location"></strong>
+    </figcaption>
+  </figure>
+  <div class="op-actions">
+    <label id="wo-cab-field" hidden>Available cab
+      <select id="wo-cab">
+        <option value="">Choose a cab</option>
+        <option value="CAB-03">Cab 03 · 6 seats</option>
+        <option value="CAB-04">Cab 04 · 6 seats</option>
+        <option value="CAB-05">Cab 05 · 6 seats</option>
+      </select>
+    </label>
+    <button type="button" id="wo-next">Issue ticket</button>
+    <button type="button" id="wo-fail" hidden>Simulate failed payment</button>
+    <button type="button" id="wo-replay" disabled>Replay last request</button>
+  </div>
+  <p id="wo-feedback" role="status"></p>
+  <div class="op-load op-sync">
+    <button type="button" id="wo-refresh">Refresh from Notion</button>
+    <button type="button" id="wo-sync" disabled>Retry pending write</button>
+  </div>
+  <p id="wo-sync-status" role="status">Connecting to Notion…</p>
+  <dl id="wo-request" hidden>
+    <div><dt>Idempotency key</dt><dd><code id="wo-key"></code></dd></div>
+    <div><dt>Result</dt><dd id="wo-result" role="status"></dd></div>
+  </dl>
+  </section>
+  <section class="op-right" aria-labelledby="wo-db-heading">
+    <h3 id="wo-db-heading">Database records</h3>
+    <p id="wo-counts"></p>
+    <label>Table <select id="wo-table"></select></label>
+    <p id="wo-inspect" aria-live="polite"></p>
+    <div class="op-tables" id="wo-records"></div>
+    <div class="op-pages" id="wo-pages" hidden>
+      <button type="button" id="wo-prev">Previous</button>
+      <span id="wo-page"></span>
+      <button type="button" id="wo-more">Next</button>
+    </div>
+  </section>
+  </div>
+</section>
+<style>
+  #wheel-operator { color-scheme:light dark; --op-bg:light-dark(#f8fafc,#151a23); --op-fg:light-dark(#172338,#eef3fd); --op-sub:light-dark(#425570,#aebbd1); --op-border:light-dark(#d5deeb,#39465b); --op-accent:light-dark(#174b9c,#a8c7ff); --op-active:light-dark(#e8f1ff,#233a5b); --op-button:light-dark(#184f9f,#b8d2ff); --op-button-text:light-dark(#fff,#15263e); padding:clamp(10px,3vw,22px); border:1px solid var(--op-border); border-radius:14px; background:var(--op-bg); color:var(--op-fg); font:14px/1.45 system-ui,sans-serif; }
+  #wheel-operator h2,#wheel-operator h3,#wheel-operator p { margin:0 }
+  #wheel-operator h2 { font-size:1.35em }
+  #wheel-operator h3 { font-size:1.12em; margin-top:16px }
+  #wheel-operator .op-header,#wheel-operator .op-actions { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center }
+  #wheel-operator .op-header { justify-content:space-between }
+  #wheel-operator .op-header p,#wheel-operator #wo-feedback,#wheel-operator #wo-inspect { color:var(--op-sub) }
+  #wheel-operator button,#wheel-operator select { min-height:40px; padding:6px 10px; border:1px solid var(--op-border); border-radius:7px; color:var(--op-fg); background:var(--op-bg); font:inherit }
+  #wheel-operator button { font-weight:600; cursor:pointer }
+  #wheel-operator button:focus-visible,#wheel-operator select:focus-visible { outline:2px solid var(--op-accent); outline-offset:2px }
+  #wheel-operator button:disabled { opacity:.65; cursor:default }
+  #wheel-operator #wo-next { background:var(--op-button); color:var(--op-button-text); border-color:transparent }
+  #wheel-operator #wo-stages { display:flex; flex-wrap:wrap; list-style:none; padding:0; margin:14px 0 12px; gap:5px }
+  #wheel-operator #wo-stages li { padding:3px 7px; border:1px solid var(--op-border); border-radius:6px }
+  #wheel-operator #wo-stages li[aria-current] { color:var(--op-accent); background:var(--op-active); font-weight:700 }
+  #wheel-operator .op-park { margin:0 0 13px; }
+  #wheel-operator .op-park canvas { display:block; width:100%; height:auto; image-rendering:pixelated; background:#19223f; border:1px solid var(--op-border); border-radius:4px; box-sizing:border-box }
+  #wheel-operator .op-park figcaption { display:flex; flex-wrap:wrap; justify-content:space-between; gap:3px 12px; padding-top:5px; color:var(--op-sub); font-family:ui-monospace,monospace; font-size:.9em }
+  #wheel-operator .op-park figcaption strong { color:var(--op-accent); font-weight:650 }
+  #wheel-operator #wo-feedback { margin-top:8px }
+  #wheel-operator #wo-request { margin:8px 0 0; padding:8px 0; border-bottom:1px solid var(--op-border) }
+  #wheel-operator #wo-request div { display:flex; gap:4px 12px; flex-wrap:wrap }
+  #wheel-operator #wo-request dt { color:var(--op-sub) }
+  #wheel-operator #wo-request dd { margin:0; overflow-wrap:anywhere; min-width:0 }
+  #wheel-operator #wo-inspect { margin-top:3px; overflow-wrap:anywhere }
+  #wheel-operator .op-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:start; gap:16px; margin-top:12px }
+  #wheel-operator .op-left,#wheel-operator .op-right { min-width:0 }
+  #wheel-operator .op-right { padding-left:14px; border-left:1px solid var(--op-border) }
+  #wheel-operator .op-right h3 { margin:0 0 4px }
+  #wheel-operator .op-load,#wheel-operator .op-pages { display:flex; flex-wrap:wrap; gap:6px; align-items:center }
+  #wheel-operator .op-pages[hidden] { display:none }
+  #wheel-operator .op-pages { justify-content:space-between; margin-top:6px }
+  #wheel-operator .op-load label,#wheel-operator .op-right label { display:inline-flex; gap:6px; align-items:center; flex-wrap:wrap }
+  #wheel-operator .op-sync { margin-top:8px }
+  #wheel-operator #wo-sync-status { color:var(--op-sub); margin-top:3px; font-size:.9em }
+  #wheel-operator .op-right label { margin:7px 0 3px }
+  #wheel-operator .op-tables { margin-top:7px }
+  #wheel-operator #wo-counts { color:var(--op-sub); font-size:.93em }
+  #wheel-operator #wo-stages { margin:9px 0 }
+  #wheel-operator #wo-stages li { font-size:.85em }
+  @media (max-width:680px) {
+    #wheel-operator .op-layout { grid-template-columns:minmax(0,1fr) }
+    #wheel-operator .op-right { padding:10px 0 0; border-left:0; border-top:1px solid var(--op-border) }
+  }
+  #wheel-operator table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:.9em }
+  #wheel-operator caption { text-align:left; font-weight:700; padding-bottom:4px }
+  #wheel-operator th,#wheel-operator td { text-align:left; padding:5px 4px; border-bottom:1px solid var(--op-border); overflow-wrap:anywhere; vertical-align:top }
+  #wheel-operator thead th { font-weight:600; color:var(--op-sub) }
+  #wheel-operator .op-key { width:21% }
+  #wheel-operator .op-relation { width:36% }
+  #wheel-operator .op-changed td,#wheel-operator .op-changed th { background:var(--op-active) }
+  #wheel-operator .op-inspected { outline:2px solid var(--op-accent); outline-offset:-2px }
+  #wheel-operator .op-ref { min-height:24px; padding:0 1px; color:var(--op-accent); border:none; background:transparent; text-decoration:underline; text-underline-offset:2px }
+  #wheel-operator .op-ref-line { display:block }
+  #wheel-operator .op-change { display:block; color:var(--op-accent); font-weight:500 }
+  @media (pointer:coarse) { #wheel-operator .op-ref { min-height:44px } }
+</style>
+<script>
+(() => {
+  const root = document.getElementById('wheel-operator');
+  const find = id => root.querySelector('#wo-' + id);
+  const next = find('next');
+  const fail = find('fail');
+  const replay = find('replay');
+  const cabSelect = find('cab');
+  const tables = find('records');
+  const personSelect = find('person');
+  const tableSelect = find('table');
+  const refreshButton = find('refresh');
+  const syncButton = find('sync');
+  const syncStatus = find('sync-status');
+  const pageSize = 6;
+  const maxPeople = 24;
+  const park = find('park');
+  const paint = park.getContext('2d');
+  const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const stages = ['Booth','Ticket issued','Paid','Checked','Queued','Allocated','On wheel','Finished'];
+  const labels = ['Issue ticket','Simulate payment','Check ticket','Join Main queue','Allocate seat','Board Riley','Finish and unload','Ride complete'];
+  const feedback = [
+    'Riley has arrived at the ticket booth.',
+    'Riley and the pending transaction now link to each other.',
+    'Payment recorded. Check the ticket before admitting Riley.',
+    'Ticket checked. Riley can now join the queue.',
+    'The queue entry links Riley to the checked ticket. Choose a cab when it is time to allocate.',
+    'The allocation links the queue entry to the selected cab.',
+    'Riley is onboard. The selected cab shows one occupied seat.',
+    'The cab’s current allocation is cleared. The completed allocation still points to the cab for history.'
+  ];
+  const cabNames = {'CAB-03':'Cab 03','CAB-04':'Cab 04','CAB-05':'Cab 05'};
+  const headings = {people:'People',tickets:'Transactions',queue:'Queue Entries',allocations:'Allocations',cabs:'Cabs',wheels:'Wheels'};
+  const order = ['people','tickets','queue','allocations','cabs','wheels'];
+  const validCab = id => Object.hasOwn(cabNames, id);
+  let step = 0, failed = false, cabId = '', focusedName = 'Riley', inspected = '', lastChanges = {};
+  let db = makeDatabase();
+  let personId = 'P-01', tableId = 'people', page = 0, actionCount = 0;
+  let requests = new Set();
+  const createRunId=()=> 'FW-'+(globalThis.crypto?.randomUUID?.() ??
+    Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10));
+  let runId=createRunId(), syncActive=false;
+  let lastRequest = null;
+  let requestResult = '';
+  const places = ['at the ticket booth','waiting for payment','at ticket check','cleared at ticket check','in the Main queue','at the boarding platform','on the wheel','at the exit'];
+  const floorPositions = [10,49,72,101,144,234,234,328];
+  const fullTurn = Math.PI * 2;
+  const cx = 252, cy = 56, radius = 46;
+  let lastScene = '';
+  let lastFrame = 0, frame = 0, angle = 0, spriteX = floorPositions[0];
+  let walkStart = null, walkFrom = spriteX, walkTo = spriteX;
+  const ink = '#172036', cream = '#ffeeae', rail = '#7891b8', aqua = '#70e8cb', pink = '#f084a7';
+
+  function rect(x,y,w,h,color) {
+    paint.fillStyle = color;
+    paint.fillRect(Math.round(x),Math.round(y),w,h);
+  }
+  function pixels(x0,y0,x1,y1,color,size=1) {
+    let x = Math.round(x0), y = Math.round(y0);
+    const a = Math.round(x1), b = Math.round(y1);
+    const dx = Math.abs(a-x), dy = -Math.abs(b-y), sx = x<a ? 1 : -1, sy = y<b ? 1 : -1;
+    let error = dx+dy;
+    for (;;) {
+      rect(x,y,size,size,color);
+      if (x===a && y===b) break;
+      const e = error*2;
+      if (e>=dy) { error += dy; x += sx; }
+      if (e<=dx) { error += dx; y += sy; }
+    }
+  }
+  function word(text,x,y,color=cream) {
+    paint.fillStyle = color;
+    paint.font = 'bold 7px monospace';
+    paint.textAlign = 'center';
+    paint.fillText(text,x,y);
+  }
+  function rider(x,y,shirt=aqua,marked=false,stride=0) {
+    if (marked) {
+      rect(x-3,y-16,7,1,cream);
+      rect(x-2,y-15,5,1,cream);
+      rect(x-1,y-14,3,1,cream);
+    }
+    rect(x-4,y-12,9,11,ink);
+    rect(x-2,y-12,5,3,'#57365c');
+    rect(x-2,y-9,5,3,'#f4bd84');
+    rect(x+1,y-8,1,1,ink);
+    rect(x-3,y-6,7,4,shirt);
+    rect(x-3,y-2+(stride?1:0),3,2,ink);
+    rect(x+1,y-2+(stride?0:1),3,2,ink);
+  }
+  function gondolaPosition(index) {
+    const t = angle + index * fullTurn / 24;
+    return [Math.round(cx + Math.cos(t)*radius),Math.round(cy + Math.sin(t)*radius)];
+  }
+  function stationSign(text,x,y,width,active) {
+    rect(x-width/2,y,width,9,active ? cream : ink);
+    word(text,x,y+7,active ? ink : '#c8d6ef');
+  }
+  function drawPark(time) {
+    rect(0,0,352,144,'#202b4c');
+    rect(0,39,352,28,'#2c3c62');
+    rect(0,67,352,37,'#3b4e73');
+    rect(23,19,29,3,'#53678e'); rect(30,15,12,4,'#53678e');
+    rect(120,33,34,3,'#53678e'); rect(128,29,14,4,'#53678e');
+    rect(305,22,26,3,'#53678e'); rect(314,18,11,4,'#53678e');
+    rect(172,12,1,4,cream); rect(170,14,5,1,cream);
+    rect(68,26,2,2,cream); rect(284,17,2,2,cream); rect(337,42,2,2,cream);
+    rect(0,103,352,41,'#273d40'); rect(0,107,352,22,'#746276');
+    rect(0,107,352,2,'#af8e83'); rect(0,127,352,2,'#463c54');
+    for (let i=8;i<352;i+=16) {
+      rect(i,119,7,1,'#927783');
+      rect(i+4,135,3,2,'#497260');
+    }
+
+    rect(16,76,42,29,ink); rect(19,80,36,23,'#ce836c'); rect(24,83,25,16,'#502e53');
+    rect(26,85,21,11,'#f4b475'); rect(25,97,24,2,cream); rect(31,88,6,6,'#b66a6e');
+    for (let i=0;i<6;i++) rect(15+i*7,74,7,5,i%2 ? cream : '#de6983');
+    rect(74,83,28,22,ink); rect(77,85,22,18,'#526b8d'); rect(81,88,14,11,'#273750');
+    rect(87,93,5,2,step>=3 ? aqua : failed ? pink : cream);
+    rect(99,96,6,8,'#ba8694');
+
+    for (const y of [94,105]) {
+      rect(114,y+3,71,2,rail);
+      for (let x=114;x<=185;x+=14) { rect(x,y,2,9,ink); rect(x,y,2,2,cream); }
+    }
+    const waiting = db.queue.filter(row => row.status === 'Queued' && (step !== 4 || row.person !== personId));
+    const colors = [pink,'#aaa2f0','#f3ae79','#9bd48b'];
+    for (let i=0;i<Math.min(waiting.length,12);i++) {
+      const x = 120 + (i%6)*11;
+      if (step===4 && Math.abs(x-144)<6 && i<6) continue;
+      rider(x,106+Math.floor(i/6)*9,colors[i%colors.length]);
+    }
+    rect(211,106,63,2,aqua); rect(224,104,50,2,ink);
+    rect(296,104,46,4,ink); rect(310,77,24,5,'#65977c'); rect(310,82,3,22,'#65977c'); rect(331,82,3,22,'#65977c');
+
+    pixels(cx,cy,229,105,ink,5); pixels(cx,cy,278,105,ink,5);
+    pixels(cx,cy,230,104,rail,2); pixels(cx,cy,278,104,rail,2);
+    for (let i=0;i<24;i++) {
+      const [x,y] = gondolaPosition(i);
+      const [nx,ny] = gondolaPosition((i+1)%24);
+      pixels(x,y,nx,ny,rail,2);
+      if (i%2===0) pixels(cx,cy,x,y,'#6680ab');
+    }
+    rect(cx-4,cy-4,9,9,ink); rect(cx-2,cy-2,5,5,pink); rect(cx-1,cy-1,2,2,cream);
+    const selectedNumber = cabId ? Number(cabId.slice(-2)) : -1;
+    for (let i=0;i<24;i++) {
+      const [x,y] = gondolaPosition(i);
+      const occupied = db.allocations.some(row => row.status === 'Boarded' && Number(row.cab.slice(-2)) === i+1);
+      const selected = step>=5 && step<=6 && i+1===selectedNumber;
+      rect(x-4,y-2,9,7,selected ? cream : ink);
+      rect(x-3,y-1,7,4,selected ? aqua : i%3===0 ? pink : i%3===1 ? '#8e9de5' : '#edb290');
+      rect(x-2,y,5,2,'#354665');
+      if (occupied) { rect(x-1,y,3,2,cream); rect(x-2,y+2,5,2,aqua); }
+      if (selected) {
+        rect(x-8,y-12,17,8,ink);
+        word(cabId.slice(-2),x,y-6,cream);
+      }
+    }
+    if (step!==6) rider(spriteX,119,aqua,true,walkStart!==null && Math.floor(time/90)%2);
+    stationSign('TICKETS',37,61,40,step<2);
+    stationSign('CHECK',88,71,32,step===2 || step===3);
+    stationSign('MAIN QUEUE',150,79,51,step===4);
+    stationSign('BOARD',247,130,34,step===5);
+    stationSign('EXIT',322,130,28,step===7);
+  }
+  function animatePark(time) {
+    frame = 0;
+    if (wheelIsRunning() && !motion.matches) {
+      const delta = lastFrame ? Math.min(time-lastFrame,80) : 0;
+      angle = (angle + delta * fullTurn/22000) % fullTurn;
+    }
+    lastFrame = time;
+    if (walkStart!==null) {
+      if (walkStart===-1) walkStart = time;
+      const progress = Math.min(1,(time-walkStart)/360);
+      spriteX = walkFrom + (walkTo-walkFrom)*progress;
+      if (progress===1) walkStart = null;
+    }
+    drawPark(time);
+    if (!motion.matches && (wheelIsRunning() || walkStart!==null)) frame = requestAnimationFrame(animatePark);
+    else lastFrame = 0;
+  }
+  function showPark() {
+    const location = focusedName + ' ' + places[step] + (step===6 ? ' in ' + cabNames[cabId] : '');
+    find('location').textContent = location;
+    park.setAttribute('aria-label','Pixel-art park with a ticket booth, ticket check, queue, Ferris wheel and exit. ' + location + '.');
+    if (!paint) return;
+    const scene = personId + '/' + step + '/' + cabId;
+    if (scene!==lastScene) {
+      if (step===0 && !wheelIsRunning()) angle = 0;
+      if (step===5 && !wheelIsRunning()) angle = Math.PI/2 - (Number(cabId.slice(-2))-1)*fullTurn/24;
+      walkFrom = spriteX;
+      walkTo = floorPositions[step];
+      if (!lastScene || motion.matches || step===0) { spriteX = walkTo; walkStart = null; }
+      else if (step!==6) { if (step===7) spriteX = walkFrom = 295; walkStart = -1; }
+      else walkStart = null;
+      lastScene = scene;
+    }
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    lastFrame = 0;
+    if (motion.matches) { spriteX = walkTo; walkStart = null; }
+    drawPark(0);
+    if (!motion.matches && (wheelIsRunning() || walkStart!==null)) frame = requestAnimationFrame(animatePark);
+  }
+  const esc = value => String(value).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  function serial(number) { return String(number).padStart(2,'0'); }
+  function makeDatabase() {
+    return {
+      people:[{id:'P-01',name:'Riley',session:'DEMO-RILEY-01'}],
+      tickets:[],queue:[],allocations:[],
+      cabs:Object.entries(cabNames).map(([id,name]) => ({id,name,capacity:6,allocation:null})),
+      wheels:[{id:'WH-01',name:'Ferris Wheel'}]
+    };
+  }
+  const findRecord = (table,id) => db[table].find(row => row.id === id);
+  const ticketFor = id => db.tickets.find(row => row.person === id);
+  const queueFor = id => db.queue.find(row => row.person === id);
+  const wheelIsRunning = () => db.allocations.some(row => row.status === 'Boarded');
+  function riderState(id) {
+    const entry = queueFor(id), ticket = ticketFor(id), allocation = findRecord('allocations',entry?.allocation);
+    const stage = entry?.status === 'Complete' ? 7 : allocation?.status === 'Boarded' ? 6 : allocation ? 5 :
+      entry ? 4 : ticket?.checked ? 3 : ticket?.status === 'Paid' ? 2 : ticket ? 1 : 0;
+    return {stage,ticket,entry,allocation};
+  }
+  function createRider() {
+    const index = db.people.length + 1;
+    const names = ['Avery','Casey','Ellis','Jules','Jordan','Sam','Taylor','Morgan','Noor','Drew','Kai','Rowan'];
+    const name = names[(index-2)%names.length] + (index > names.length+1 ? ' ' + serial(index) : '');
+    const rider = {id:'P-'+serial(index),name,session:'DEMO-'+serial(index)};
+    db.people.push(rider);
+    return rider;
+  }
+  function issue(rider,status='Pending',checked=false) {
+    const ticket = {id:'TX-'+serial(db.tickets.length+1),person:rider.id,status,checked,session:rider.session};
+    db.tickets.push(ticket);
+    return ticket;
+  }
+  function join(rider,ticket) {
+    db.queue.push({id:'Q-'+serial(db.queue.length+1),person:rider.id,ticket:ticket.id,session:rider.session,status:'Queued',order:db.queue.length+1,allocation:null});
+  }
+  function records() {
+    const make = (row,values,links=[]) => ({id:row.id,values,links});
+    return {
+      people:db.people.map(row => make(row,[row.name,row.session],db.tickets.filter(t=>t.person===row.id).map(t=>['Ticket',t.id]))),
+      tickets:db.tickets.map(row => make(row,[row.status,row.checked?'Checked':'Unchecked','1 unit',row.session],[['Person',row.person]])),
+      queue:db.queue.map(row => make(row,['Main '+row.order,row.status,row.session],[['Person',row.person],['Ticket',row.ticket],['Allocation',row.allocation]])),
+      allocations:db.allocations.map(row => make(row,[row.status,row.entries.length+' riders'],[['Cab',row.cab],...row.entries.map(id=>['Queue',id])])),
+      cabs:db.cabs.map(row => {
+        const allocation = findRecord('allocations',row.allocation);
+        const boarded = allocation?.status === 'Boarded' ? allocation.entries.length : 0;
+        return make(row,[row.name,boarded+'/'+row.capacity+' aboard',row.blocked?'Assigned outside this run':allocation?.status ?? 'Free'],[['Wheel','WH-01'],['Current allocation',row.allocation]]);
+      }),
+      wheels:db.wheels.map(row => make(row,[row.name],[...db.cabs.map(cab=>['Cab',cab.id])]))
+    };
+  }
+  function ref(id) {
+    return '<button type="button" class="op-ref" data-target="'+esc(id)+'" aria-label="Inspect record '+esc(id)+'">'+esc(id)+'</button>';
+  }
+  let connected=false, pending=null;
+  function save() {
+    try { localStorage.setItem('ferris-wheel-live-v1',JSON.stringify({version:4,db,personId,tableId,page,actionCount,requests:[...requests],lastRequest,requestResult,runId,pending})); }
+    catch { /* Current session remains usable. */ }
+  }
+  function snapshot(action) {
+    return {runId,action,people:db.people,tickets:db.tickets,queue:db.queue,allocations:db.allocations};
+  }
+  function accept(live) {
+    if(live.people.length) {
+      db=live;
+      if(!findRecord('people',personId))personId=db.people[0].id;
+    } else {
+      db=makeDatabase();
+      db.cabs=live.cabs;
+      personId=db.people[0].id;
+    }
+  }
+  async function requestNotionWrite() {
+    if(syncActive||!pending)return;
+    syncActive=true;
+    syncStatus.textContent='Writing to Notion…';
+    render();
+    try {
+      const response=await fetch('/api/notion',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(pending)});
+      const payload=await response.json();
+      if(!response.ok)throw Error(payload.error);
+      accept(payload.db);
+      pending=null;
+      connected=true;
+      requestResult=payload.modified===0?'Already applied. No rows changed.':'Saved to Notion.';
+      syncStatus.textContent=payload.modified===0?'Notion confirmed the records already match.':'Notion confirmed '+payload.modified+' record writes.';
+    }catch(error){
+      syncStatus.textContent=(error.message||'Notion write failed.')+' The action is still pending.';
+    }finally{
+      syncActive=false;render();save();
+    }
+  }
+  async function refresh() {
+    if(syncActive||pending)return;
+    syncActive=true;syncStatus.textContent='Reading from Notion…';render();
+    try{
+      const response=await fetch('/api/notion?run='+encodeURIComponent(runId));
+      const payload=await response.json();
+      if(!response.ok)throw Error(payload.error);
+      accept(payload.db);connected=true;
+      syncStatus.textContent='Connected to Notion. Operator actions write to these records.';
+    }catch(error){
+      connected=false;syncStatus.textContent=error.message||'Notion is unavailable.';
+    }finally{
+      syncActive=false;render();save();
+    }
+  }
+  function setOptions(select,items,value) {
+    const options = items.map(([id,label])=>'<option value="'+esc(id)+'">'+esc(label)+'</option>').join('');
+    if (select.innerHTML!==options) select.innerHTML=options;
+    select.value=value;
+  }
+  function renderTable(data=records()) {
+    setOptions(tableSelect,order.map(key=>[key,headings[key]+' ('+data[key].length+')']),tableId);
+    const all = data[tableId], pages = Math.max(1,Math.ceil(all.length/pageSize));
+    page = Math.max(0,Math.min(page,pages-1));
+    const rows=all.slice(page*pageSize,(page+1)*pageSize).map(row=>
+      '<tr'+(lastChanges[row.id]||inspected===row.id?' class="'+(lastChanges[row.id]?'op-changed ':'')+(inspected===row.id?'op-inspected':'')+'"':'')+
+      '><th scope="row">'+esc(row.id)+(lastChanges[row.id]?'<span class="op-change">'+lastChanges[row.id]+'</span>':'')+
+      '</th><td>'+row.values.map(value=>'<span class="op-ref-line">'+esc(value)+'</span>').join('')+'</td><td>'+
+      (row.links.map(([label,target])=>'<span class="op-ref-line">'+esc(label)+' → '+(target?ref(target):'—')+'</span>').join('')||'—')+'</td></tr>').join('');
+    tables.innerHTML='<table aria-label="'+headings[tableId]+' records"><thead><tr><th class="op-key" scope="col">ID</th><th scope="col">Fields</th><th class="op-relation" scope="col">Relations</th></tr></thead><tbody>'+
+      (rows||'<tr><td colspan="3">No rows yet</td></tr>')+'</tbody></table>';
+    find('pages').hidden=pages===1;
+    find('page').textContent=(page+1)+' / '+pages;
+    find('prev').disabled=page===0;
+    find('more').disabled=page>=pages-1;
+    const inspectedRow=order.flatMap(key=>data[key]).find(row=>row.id===inspected);
+    find('inspect').textContent=inspectedRow? inspected+' · '+inspectedRow.values.join(' · ') : 'Select a linked ID to follow the relation.';
+  }
+  function render() {
+    const rider=findRecord('people',personId), state=riderState(personId);
+    const free=db.cabs.filter(cab=>!cab.allocation&&!cab.blocked);
+    const available=validCab(cabSelect.value)&&free.some(cab=>cab.id===cabSelect.value)?cabSelect.value:'';
+    step=state.stage; failed=state.ticket?.status==='Failed'; cabId=state.allocation?.cab??''; focusedName=rider.name;
+    setOptions(personSelect,db.people.map(row=>[row.id,row.name+' · '+stages[riderState(row.id).stage]]),personId);
+    setOptions(cabSelect,[['',free.length?'Choose a cab':'All cabs assigned'],...free.map(cab=>[cab.id,cab.name+' · '+cab.capacity+' seats'])],available);
+    find('stages').innerHTML=stages.map((name,i)=>'<li'+(i===step?' aria-current="step"':'')+'>'+esc(name)+'</li>').join('');
+    next.textContent=failed?'Retry payment':step===4?'Allocate up to 6':step===5?'Board allocation':labels[step];
+    const idle=connected&&!syncActive&&!pending;
+    next.disabled=!idle||step===7||(step===4&&!available);
+    fail.hidden=step!==1||failed;
+    fail.disabled=!idle;
+    find('cab-field').hidden=step!==4;
+    find('add').disabled=!idle||db.people.length>=maxPeople;
+    find('batch').disabled=!idle||db.people.length+6>maxPeople;
+    replay.disabled=!idle||!lastRequest;
+    syncButton.disabled=syncActive||!pending;
+    refreshButton.disabled=syncActive;
+    refreshButton.textContent=pending?'Discard preview and reload':'Refresh from Notion';
+    find('reset').disabled=syncActive||Boolean(pending);
+    find('request').hidden=!lastRequest;
+    find('key').textContent=lastRequest??'';
+    find('result').textContent=requestResult;
+    const count=db.queue.filter(row=>row.status==='Queued').length;
+    const boarded=db.allocations.filter(row=>row.status==='Boarded').reduce((sum,row)=>sum+row.entries.length,0);
+    find('counts').textContent=count+' queued · '+boarded+' onboard · '+free.length+' free demo cabs';
+    find('feedback').textContent=failed?'Payment failed. This rider stays out of the queue.':
+      step===4?(free.length?'Allocation takes the next six riders in Main queue order.':'All demo cabs are assigned. Finish a ride to free a cab.'):
+      step===5?state.allocation.entries.length+' riders ready for '+cabNames[cabId]+'.':
+      step===6?state.allocation.entries.length+' riders onboard '+cabNames[cabId]+'. Finish to unload them.':
+      step===0?'Issue a ticket for '+rider.name+'.':step===7?'Ride complete. This cab is free and its allocation stays in history.':
+      [null,'Pending ticket issued.','Payment recorded. Check the ticket next.','Ticket checked. This rider can join the queue.'][step];
+    showPark();
+    renderTable();
+  }
+  function mutate(key,operation,focusTable) {
+    if(!connected||syncActive||pending)return;
+    lastRequest=key;
+    if (requests.has(key)) {
+      lastChanges={};
+      requestResult='Checking replay with Notion…';
+      pending=snapshot(key);
+      render();save();void requestNotionWrite();return;
+    }
+    const before=new Map(Object.values(records()).flat().map(row=>[row.id,JSON.stringify(row)]));
+    operation();
+    requests.add(key);
+    requestResult='Waiting for Notion…';
+    lastChanges={};
+    const data=records();
+    for (const row of Object.values(data).flat()) {
+      if (!before.has(row.id)) lastChanges[row.id]='New';
+      else if (before.get(row.id)!==JSON.stringify(row)) lastChanges[row.id]='Updated';
+    }
+    inspected='';
+    tableId=focusTable;
+    const first=data[tableId].findIndex(row=>lastChanges[row.id]);
+    page=Math.floor(Math.max(0,first)/pageSize);
+    pending=snapshot(key);
+    render();save();void requestNotionWrite();
+  }
+  function addLoad(batch) {
+    if (db.people.length+(batch?6:1)>maxPeople) return;
+    const sequence=++actionCount;
+    mutate('SANDBOX:intake-'+sequence,()=>{
+      for (let i=0;i<(batch?6:1);i++) {
+        const rider=createRider();
+        if (i===0) personId=rider.id;
+        if (batch) join(rider,issue(rider,'Paid',true));
+      }
+    },batch?'queue':'people');
+  }
+  function handleAction(paymentFailed=false) {
+    const rider=findRecord('people',personId), {stage,ticket,entry,allocation}=riderState(personId);
+    if (paymentFailed && (stage!==1||ticket.status==='Failed')) return;
+    if(stage===4&&(!validCab(cabSelect.value)||findRecord('cabs',cabSelect.value)?.allocation||findRecord('cabs',cabSelect.value)?.blocked))return;
+    if (stage===7) return;
+    const action=['issue-ticket',ticket?.status==='Failed'?'pay-attempt-2':'pay-attempt-1','check-ticket','join-queue','allocate','board','unload'][stage];
+    const key=stage>=5 ? allocation.id+':'+action : rider.session+':'+action;
+    mutate(key,()=>{
+      if (stage===0) issue(rider);
+      if (stage===1) ticket.status=paymentFailed?'Failed':'Paid';
+      if (stage===2) ticket.checked=true;
+      if (stage===3) join(rider,ticket);
+      if (stage===4) {
+        const cab=findRecord('cabs',cabSelect.value);
+        const group=db.queue.filter(row=>row.status==='Queued').slice(0,cab.capacity);
+        const allocation={id:'AL-'+serial(db.allocations.length+1),cab:cab.id,status:'Ready',entries:group.map(row=>row.id)};
+        db.allocations.push(allocation);
+        for (const row of group) { row.allocation=allocation.id; row.status='Allocated'; }
+        cab.allocation=allocation.id;
+        personId=group[0].person;
+      }
+      if (stage===5) { allocation.status='Boarded'; allocation.boardedAt=new Date().toISOString(); }
+      if (stage===6) {
+        allocation.status='Complete';
+        allocation.unloadedAt=new Date().toISOString();
+        for (const id of allocation.entries) findRecord('queue',id).status='Complete';
+        findRecord('cabs',allocation.cab).allocation=null;
+      }
+    },['tickets','tickets','tickets','queue','allocations','cabs','cabs'][stage]);
+  }
+  function restore(state) {
+    const saved=state?.privateContent;
+    if (saved?.version===4 && order.every(key=>Array.isArray(saved.db?.[key])) &&
+        saved.db.people.some(row=>row.id===saved.personId) && Array.isArray(saved.requests)) {
+      db=saved.db;
+      personId=saved.personId;
+      tableId=order.includes(saved.tableId)?saved.tableId:'people';
+      page=Number.isInteger(saved.page)?saved.page:0;
+      actionCount=saved.actionCount??0;
+      requests=new Set(saved.requests);
+      lastRequest=saved.lastRequest??null;
+      requestResult=saved.requestResult??'';
+      if (typeof saved.runId==='string' && saved.runId.startsWith('FW-')) runId=saved.runId;
+      pending=saved.pending??null;
+    }
+    render();
+  }
+  next.addEventListener('click',()=>{if(!next.disabled)handleAction();});
+  fail.addEventListener('click',()=>{handleAction(true);next.focus();});
+  replay.addEventListener('click',()=>{if(lastRequest)mutate(lastRequest,()=>{},tableId);});
+  syncButton.addEventListener('click',()=>void requestNotionWrite());
+  refreshButton.addEventListener('click',()=>{
+    if(syncActive)return;
+    pending=null;
+    lastChanges={};
+    void refresh();
+  });
+  find('add').addEventListener('click',()=>addLoad(false));
+  find('batch').addEventListener('click',()=>addLoad(true));
+  cabSelect.addEventListener('change',()=>{next.disabled=!connected||syncActive||Boolean(pending)||!validCab(cabSelect.value);});
+  personSelect.addEventListener('change',()=>{
+    if (!findRecord('people',personSelect.value)) return;
+    personId=personSelect.value; cabSelect.value=''; render(); save();
+  });
+  tableSelect.addEventListener('change',()=>{
+    if (!order.includes(tableSelect.value)) return;
+    tableId=tableSelect.value; page=0; inspected=''; renderTable(); save();
+  });
+  find('prev').addEventListener('click',()=>{page--;renderTable();save();});
+  find('more').addEventListener('click',()=>{page++;renderTable();save();});
+  find('reset').addEventListener('click',()=>{
+    db=makeDatabase(); personId='P-01'; tableId='people'; page=0; actionCount=0; inspected=''; lastChanges={};
+    requests.clear(); lastRequest=null; requestResult=''; cabSelect.value='';
+    runId=createRunId();
+    connected=false; render(); save(); void refresh(); next.focus();
+  });
+  tables.addEventListener('click',event=>{
+    const target=event.target.closest('button[data-target]')?.dataset.target;
+    if (!target) return;
+    const data=records();
+    const owner=order.find(key=>data[key].some(row=>row.id===target));
+    if (!owner) return;
+    tableId=owner; inspected=target;
+    page=Math.floor(data[owner].findIndex(row=>row.id===target)/pageSize);
+    renderTable(data);
+    tableSelect.focus();
+    save();
+  });
+  motion.addEventListener('change',showPark);
+  let remembered;
+  try { remembered=JSON.parse(localStorage.getItem('ferris-wheel-live-v1')??'null'); } catch {}
+  restore({privateContent:remembered});
+  if(pending){syncStatus.textContent='A previous Notion action is pending. Retry it to continue.';}
+  else void refresh();
+})();
+</script>
+</body></html>
