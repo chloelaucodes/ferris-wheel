@@ -149,5 +149,5 @@ export function createParkEngine(db) {
       return json({error:'The local database could not complete this action.'},500);
     }
   }
-  return {execute,snapshot,route,close:()=>db.close()};
+  return {execute,snapshot,listRuns,route,close:()=>db.close()};
 }
