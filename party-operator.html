@@ -11,6 +11,8 @@ button{cursor:pointer}button.primary{color:#0d231e;background:var(--teal);font-w
 #partyName{width:13ch}#size{width:6ch}.operator{margin-top:9px;padding-top:8px;border-top:1px solid var(--line)}#feedback{margin-top:8px;min-height:2.8em;color:var(--muted)}#feedback.error{color:#ffb0a7}
 .eyebrow{color:var(--teal);font:600 .8rem ui-monospace,monospace}.sub{color:var(--muted);font-size:.88rem}.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;margin:8px 0}.stats div{padding:4px 0;border-bottom:1px solid var(--line)}.stats strong{color:var(--teal)}
 table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:.85rem;margin-top:6px}th,td{padding:5px 3px;vertical-align:top;text-align:left;overflow-wrap:anywhere;border-bottom:1px solid var(--line)}th:first-child{width:25%}th:last-child{width:33%}.changed{background:#244650}.picked{outline:1px solid var(--sun);outline-offset:-1px}.ref{min-height:31px;border:none;background:none;color:var(--teal);padding:2px;text-decoration:underline}.pages{display:flex;justify-content:space-between;align-items:center;margin-top:4px}.pages[hidden],[hidden]{display:none!important}
+.themes{margin-top:8px}.themes button{min-height:34px;font-size:.85rem}.themes button[aria-pressed=true]{background:var(--sun);color:#1b1630;border-color:transparent;font-weight:700}
+.banner{margin-top:6px;padding:5px 8px;border-left:3px solid var(--teal);background:#0f192b;font-size:.88rem}.banner.on{border-color:var(--sun);color:var(--sun)}
 details{margin-top:8px;color:var(--muted);font-size:.85rem}summary{cursor:pointer}code{color:var(--sun)}@media(max-width:780px){main{grid-template-columns:1fr}}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
 </style>
 <div class="wrap">
@@ -18,6 +20,8 @@ details{margin-top:8px;color:var(--muted);font-size:.85rem}summary{cursor:pointe
 <main>
 <section class="panel" aria-label="Park and operator controls">
 <h2>Park operator</h2>
+<div class="row themes" id="themes" role="group" aria-label="Simulate collaboration hours"></div>
+<p id="banner" class="banner" role="status"></p>
 <canvas class="park" id="park" width="320" height="116" role="img" aria-label="Pixel-art park with a ticket booth, queue and nine-cab Ferris wheel"></canvas>
 <form class="row" id="intake">
 <label>Party <input id="partyName" maxlength="42" placeholder="e.g. Moon Crew"></label>
@@ -32,7 +36,6 @@ details{margin-top:8px;color:var(--muted);font-size:.85rem}summary{cursor:pointe
 <label id="offerField" hidden>Voucher <select id="offer"><option value="">No voucher</option></select></label>
 <label id="pointsField" hidden>Arcade points <input id="points" type="number" min="0" step="1" style="width:9ch"></label>
 <label id="memberField" hidden>Membership card <input id="member" maxlength="20" placeholder="e.g. GM-1042" style="width:12ch"></label>
-<label id="clockField" hidden>Park clock <input id="clock" type="time" title="Leave blank to use London time now"></label>
 <label id="cabField" hidden>Eligible cab <select id="cab"></select></label>
 <button class="primary" id="action" disabled>Issue ticket</button>
 <button id="fail" hidden>Payment failed</button>
@@ -76,6 +79,12 @@ details{margin-top:8px;color:var(--muted);font-size:.85rem}summary{cursor:pointe
   const cabs=['A1','A2','A3','B1','B2','B3','C1','C2','C3'];
   const names={parties:'Parties',people:'People',transactions:'Transactions',queue_entries:'Queue entries',allocations:'Allocations',cabs:'Cabs',promotions:'Promotions',wheel_events:'Wheel events',perks:'Partner perks'};
   const BIKE_DOCKS=12;
+  // Mock collaboration hours: '' = live London time, otherwise a wheel_events id.
+  const THEMES=[['','Live time'],['falconry','Falconry hour · Mini Zoo'],['drone','Drone show · Live Shows'],['seasonal','Seasonal special']];
+  let theme=parse('park-theme','');
+  const londonNow=()=>new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
+  const liveShow=()=>{const t=londonNow();return db?.wheel_events.find(e=>e.starts_at?.length===5&&e.starts_at<=t&&e.ends_at>t)?.id??'';};
+  const activeTheme=()=>theme||liveShow();
   const payFmt=value=>new Intl.NumberFormat('en-GB',{maximumFractionDigits:2}).format(value/100)+' units';
   const esc=value=>String(value??'').replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]));
   const describe=(d,key,id)=>d[key].find(row=>String(row.id)===String(id));
@@ -137,7 +146,11 @@ details{margin-top:8px;color:var(--muted);font-size:.85rem}summary{cursor:pointe
     const promo=db.promotions.find(p=>p.code===$('offer').value);
     $('pointsField').hidden=step!=='issue'||promo?.min_points==null;
     $('memberField').hidden=step!=='issue'||!promo?.needs_member;
-    $('clockField').hidden=step!=='board';
+    $('themes').innerHTML=THEMES.map(([id,name])=>'<button type="button" data-theme="'+id+'" aria-pressed="'+(theme===id)+'">'+esc(name)+'</button>').join('');
+    const on=db.wheel_events.find(e=>e.id===activeTheme());
+    $('banner').className='banner'+(on?' on':'');
+    $('banner').textContent=on?(theme?'Simulating ':'Live now: ')+on.label+' ('+on.theme+'). Parties boarding now get a show ride.'
+      :'Live London time '+londonNow()+'. No show right now. '+db.wheel_events.filter(e=>e.starts_at?.length===5).map(e=>e.label+' daily '+e.starts_at).join(', ')+'.';
     drawPerks(s);
     $('party').innerHTML='<option value="">Choose a party</option>'+db.parties.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+' · '+p.size+'</option>').join('');
     $('party').value=selected;
@@ -213,10 +226,11 @@ details{margin-top:8px;color:var(--muted);font-size:.85rem}summary{cursor:pointe
     const step=stage(current()),extra={code:$('offer').value,cab:$('cab').value};
     if(step==='issue'&&!$('pointsField').hidden)extra.points=$('points').value===''?null:Number($('points').value);
     if(step==='issue'&&!$('memberField').hidden)extra.member=$('member').value.trim();
-    if(step==='board'&&$('clock').value)extra.clock=$('clock').value;
+    if(step==='board'&&theme)extra.show=theme;
     submit(step,extra);
   };
   $('offer').onchange=()=>render();
+  $('themes').onclick=event=>{const b=event.target.closest('[data-theme]');if(!b)return;theme=b.dataset.theme;put('park-theme',theme);render();};
   $('perks').onclick=event=>{
     const button=event.target.closest('button');if(!button)return;
     if(button.dataset.redeem)submit('redeem',{perk:button.dataset.redeem});
@@ -246,11 +260,15 @@ details{margin-top:8px;color:var(--muted);font-size:.85rem}summary{cursor:pointe
     if(!ctx)return;
     if(frame){cancelAnimationFrame(frame);frame=0;}
     const active=db?.cabs.some(c=>c.aboard>0),s=db?current():{},step=stage(s);
-    if(time&&previousTime&&active&&!motion.matches)angle+=(time-previousTime)*.00028;
+    const show=db?activeTheme():'',t=motion.matches?0:(time||0)/1000;
+    if(time&&previousTime&&(active||show)&&!motion.matches)angle+=(time-previousTime)*(active?.00028:.00012);
     previousTime=time||0;
-    px(0,0,320,116,'#263755');px(0,44,320,45,'#3d5273');px(0,87,320,29,'#455d56');px(0,92,320,12,'#856d7c');
+    const sky={falconry:['#e9a46a','#c98a63'],drone:['#070b1c','#151c38'],seasonal:['#1b3150','#2b4868']}[show]??['#263755','#3d5273'];
+    px(0,0,320,116,sky[0]);px(0,44,320,45,sky[1]);px(0,87,320,29,'#455d56');px(0,92,320,12,'#856d7c');
     for(let x=4;x<320;x+=11)px(x,98,3,1,'#b39491');
-    for(let x=12;x<320;x+=27)px(x,9+(x%19),1,2,'#ffe395');
+    if(show==='falconry'){px(40,10,14,14,'#ffd98a');px(37,13,20,8,'#ffd98a');}
+    else for(let x=12;x<320;x+=27)px(x,9+(x%19),1,2,show==='drone'?'#ffffff':'#ffe395');
+    if(show==='seasonal'){for(let i=0;i<40;i++){const x=(i*53+t*8*(1+i%3))%320,y=(i*29+t*14*(1+i%2))%90;px(x,y,1,1,'#ffffff');}}
     px(14,72,38,18,'#a8646c');px(20,75,26,12,'#f7c088');for(let i=0;i<5;i++)px(13+i*8,68,8,5,i%2?'#fff0af':'#cd7185');
     label('TICKETS',33,63);px(65,76,22,14,'#8390b8');px(69,78,13,6,'#253849');label('CHECK',76,71);
     const lanes=['Normal','Fast Pass'];
@@ -261,12 +279,18 @@ details{margin-top:8px;color:var(--muted);font-size:.85rem}summary{cursor:pointe
     const center=[222,47], radius=34, points=cabs.map((_,i)=>[center[0]+Math.cos(i*Math.PI*2/9+angle)*radius,center[1]+Math.sin(i*Math.PI*2/9+angle)*radius]);
     line(200,89,...center,'#7185a6');line(245,89,...center,'#7185a6');px(191,89,62,3,'#79e5c8');
     points.forEach(([x,y],i)=>{line(...center,x,y,'#7695c0');line(x,y,...points[(i+1)%9],'#97b6d6');});
-    points.forEach(([x,y],i)=>{const cab=db?.cabs.find(c=>c.id===cabs[i]);px(x-7,y-3,15,9,'#172139');px(x-6,y-2,13,7,cab?.aboard?'#79e5c8':s.allocation?.cab_id===cabs[i]?'#ffe395':'#a7a1da');label(cabs[i],x,y+4,'#172139');});
+    const glow=['#ff6fb5','#79e5c8','#ffe395','#8fb8ff','#c59bff'];
+    points.forEach(([x,y],i)=>{const cab=db?.cabs.find(c=>c.id===cabs[i]),themed=show&&cab?.event_id===show;
+      if(show==='drone'||show==='seasonal')px(x-8,y-4,17,11,glow[(i+Math.floor(t*2))%glow.length]);
+      px(x-7,y-3,15,9,'#172139');px(x-6,y-2,13,7,cab?.aboard?'#79e5c8':s.allocation?.cab_id===cabs[i]?'#ffe395':themed?'#ff9fcf':'#a7a1da');label(cabs[i],x,y+4,'#172139');});
+    if(show==='drone')for(let i=0;i<14;i++){const a=i*Math.PI*2/14+t*.6,r=16+6*Math.sin(t+i);px(70+Math.cos(a)*r*1.6,26+Math.sin(a)*r*.8,2,2,glow[i%glow.length]);}
+    if(show==='falconry'){const a=t*.9,x=center[0]+Math.cos(a)*52,y=center[1]-8+Math.sin(a)*18,flap=Math.sin(t*8)>0?-2:1;px(x-1,y,3,2,'#4a3423');px(x-5,y+flap,4,1,'#4a3423');px(x+2,y+flap,4,1,'#4a3423');}
+    if(show)label(({falconry:'FALCONRY HOUR',drone:'DRONE SHOW',seasonal:'SEASONAL SPECIAL'})[show]??'SHOW',160,10,'#ffffff');
     label('BOARD',221,105);px(281,76,25,4,'#79ab84');px(281,80,3,11,'#79ab84');px(303,80,3,11,'#79ab84');label('EXIT',293,72);
     const locations={issue:13,pay:54,check:88,queue:91,allocate:null,board:183,finish:null,done:294};
     if(locations[step]!=null){pixelPerson(locations[step],99,'#79e5c8');px(locations[step]-1,85,3,2,'#ffe395');}
-    canvas.setAttribute('aria-label','Pixel park: '+(s.party?s.party.name+' — '+actions[step]:'choose a party')+(active?'. Wheel is turning.':''));
-    if(active&&!motion.matches)frame=requestAnimationFrame(paint);
+    canvas.setAttribute('aria-label','Pixel park: '+(s.party?s.party.name+' — '+actions[step]:'choose a party')+(active?'. Wheel is turning.':'')+(show?'. Theme: '+show+'.':''));
+    if((active||show)&&!motion.matches)frame=requestAnimationFrame(paint);
   }
   motion.addEventListener('change',()=>paint());
   void fetchDb();

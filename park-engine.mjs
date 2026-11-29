@@ -171,7 +171,10 @@ export function createParkEngine(db) {
         {
           // Rides that depart during a scheduled show (London time) are tagged as show rides.
           const clock=typeof action.clock==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(action.clock)?action.clock:londonClock();
-          const show=get(`SELECT id FROM wheel_events WHERE length(starts_at)=5 AND starts_at<=? AND ends_at>? ORDER BY starts_at LIMIT 1`,clock,clock);
+          // A simulated show (demo button) overrides the clock.
+          const simulated=action.show==null||action.show===''?null:get('SELECT id FROM wheel_events WHERE id=?',String(action.show));
+          insist(action.show==null||action.show===''||simulated,'Unknown show.',400);
+          const show=simulated??get(`SELECT id FROM wheel_events WHERE length(starts_at)=5 AND starts_at<=? AND ends_at>? ORDER BY starts_at LIMIT 1`,clock,clock);
           run("UPDATE allocations SET status='Boarded',boarded_at=?,show_event=? WHERE id=?",now(),show?.id??null,allocation.id);
         }
         break;
@@ -187,8 +190,8 @@ export function createParkEngine(db) {
   function execute(context,action) {
     insist(validRun(context),'Invalid demo run.',400);
     insist(action&&validRun(action.key)&&typeof action.type==='string','Invalid action.',400);
-    const {key,type,party,name,size,lane,mode,code,cab,referral,points,member,clock,perk}=action;
-    const fingerprint=JSON.stringify({type,party,name,size,lane,mode,code,cab,referral,points,member,clock,perk});
+    const {key,type,party,name,size,lane,mode,code,cab,referral,points,member,clock,perk,show}=action;
+    const fingerprint=JSON.stringify({type,party,name,size,lane,mode,code,cab,referral,points,member,clock,perk,show});
     db.exec('BEGIN IMMEDIATE;');
     let partyId,replayed=false;
     try {

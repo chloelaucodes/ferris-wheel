@@ -64,3 +64,17 @@ add({size:6,mode:'Bike'});
 
 park.close();
 console.log('Verified referrals, arcade points, single-use prize codes, games bundle, burger/parlour/Italian perks, show rides and bike rack.');
+
+// Simulated collaboration hours override the clock.
+{
+  const park2=createPark(join(mkdtempSync(join(tmpdir(),'ferris-sim-')),'demo.sqlite'));
+  const r=randomUUID(),go=(type,props={})=>park2.execute(r,{key:randomUUID(),type,...props});
+  const p=go('add',{name:'Sim',size:2,lane:'Normal'}).partyId;
+  for(const type of ['issue','pay','check','queue'])go(type,{party:p});
+  go('allocate',{party:p,cab:'A2'});
+  assert.throws(()=>go('board',{party:p,show:'fireworks'}),/Unknown show/);
+  go('board',{party:p,show:'seasonal',clock:'12:00'});
+  assert.equal(park2.snapshot(r).allocations[0].show_event,'seasonal');
+  park2.close();
+  console.log('Verified simulated show hours.');
+}
