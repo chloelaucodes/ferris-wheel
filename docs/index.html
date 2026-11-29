@@ -24,16 +24,21 @@ details{margin-top:8px;color:var(--muted);font-size:.85rem}summary{cursor:pointe
 <label>Size <input id="size" type="number" min="1" max="6" value="4" required></label>
 <label>Queue <select id="lane"><option>Normal</option><option>Fast Pass</option></select></label>
 <label>Arrived by <select id="mode"><option>Unknown</option><option>Walk</option><option>Bus</option><option>Bike</option><option>Car</option><option>Other</option></select></label>
+<label>Heard via <select id="referral"><option>Unknown</option><option>Social Media</option><option>Friend</option><option>Partner module</option><option>Walk-up</option></select></label>
 <button class="primary" type="submit">Add party</button>
 </form>
 <div class="operator row">
 <label>Follow party <select id="party"></select></label>
-<label id="offerField" hidden>Voucher <select id="offer"><option value="">No voucher</option><option value="ARCADE50">ARCADE50 · 50%</option><option value="BC001">BC001 · 10 units</option></select></label>
+<label id="offerField" hidden>Voucher <select id="offer"><option value="">No voucher</option></select></label>
+<label id="pointsField" hidden>Arcade points <input id="points" type="number" min="0" step="1" style="width:9ch"></label>
+<label id="memberField" hidden>Membership card <input id="member" maxlength="20" placeholder="e.g. GM-1042" style="width:12ch"></label>
+<label id="clockField" hidden>Park clock <input id="clock" type="time" title="Leave blank to use London time now"></label>
 <label id="cabField" hidden>Eligible cab <select id="cab"></select></label>
 <button class="primary" id="action" disabled>Issue ticket</button>
 <button id="fail" hidden>Payment failed</button>
 <button id="replay" disabled>Replay last action</button>
 </div>
+<div id="perks" class="operator" hidden></div>
 <p id="feedback" role="status"></p>
 <p class="sub">Parties of 1–3 can use A/B. Parties of 4–6 use C. Within a lane, the earliest eligible party goes first.</p>
 </section>
@@ -44,7 +49,10 @@ details{margin-top:8px;color:var(--muted);font-size:.85rem}summary{cursor:pointe
 <div id="records"></div>
 <div id="pages" class="pages" hidden><button id="previous">Previous</button><span id="pageLabel"></span><button id="more">Next</button></div>
 <details><summary>Load, voucher and arrival breakdowns</summary><p id="breakdown"></p></details>
-<details><summary>Demo rules and sample campaigns</summary><p>Normal costs 25 units per rider. Fast Pass costs 30. BC001 is a sample 10-unit party discount. ARCADE50 assumes eligibility has already been checked by Arcade. Cab B3 is a provisional correction for the duplicate B2. One party per cab on each departure.</p><p id="events"></p></details>
+<details><summary>Demo rules and partner connections</summary><p>Normal costs 25 units per rider. Fast Pass costs 30. Cab B3 is a provisional correction for the duplicate B2. One party per cab on each departure.</p>
+<p><b>Amazing Arcade</b>: ARCADE50 gives 50% off with 500+ membership points. <b>Bumper Cars</b>: winners get single-use prize codes BC001–BC003 (10 units off). <b>Games Bundle</b>: GAMESBUNDLE gives 20% off the wheel with a membership card (bundled with Arcade and Bumper Cars). <b>Social Media</b>: SOCIAL10 campaign code, and "Heard via" tracks referrals.</p>
+<p><b>Burger Place</b>: every paid party gets code FERRISWHEEL for a free burger. <b>Ice Cream Parlour</b>: paid parties of 4+ get 10% off. <b>Italian Place</b>: paid transaction IDs can be registered as eligible, which issues a voucher.</p>
+<p><b>Transport</b>: the rental bike rack by the wheel has 12 docks; bikes stay docked until that party's ride is complete. Bus arrivals are tracked by arrival mode. <b>Live Shows / Mini Zoo</b>: rides that board during a show are tagged as show rides.</p><p id="events"></p></details>
 </section>
 </main></div>
 <script src="./vendor/sql-wasm-browser.js"></script>
@@ -59,7 +67,7 @@ const KEY='ferris-wheel-park-db';
 const SQL=await initSqlJs({locateFile:file=>'./vendor/'+file});
 const saved=localStorage.getItem(KEY);
 const db=saved?new SQL.Database(Uint8Array.from(atob(saved),c=>c.charCodeAt(0))):new SQL.Database();
-db.exec("PRAGMA foreign_keys = ON;\nCREATE TABLE IF NOT EXISTS parties (\n  id TEXT PRIMARY KEY, run TEXT NOT NULL, name TEXT NOT NULL,\n  size INTEGER NOT NULL CHECK (size BETWEEN 1 AND 6),\n  lane TEXT NOT NULL CHECK (lane IN ('Normal','Fast Pass')),\n  session_id TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL,\n  arrival_mode TEXT NOT NULL CHECK (arrival_mode IN ('Walk','Bus','Bike','Car','Other','Unknown'))\n);\nCREATE TABLE IF NOT EXISTS people (\n  id TEXT PRIMARY KEY, party_id TEXT NOT NULL REFERENCES parties(id), name TEXT NOT NULL\n);\nCREATE TABLE IF NOT EXISTS promotions (\n  code TEXT PRIMARY KEY, partner TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('percent','fixed')),\n  amount INTEGER NOT NULL CHECK (amount >= 0)\n);\nCREATE TABLE IF NOT EXISTS transactions (\n  id TEXT PRIMARY KEY, party_id TEXT NOT NULL UNIQUE REFERENCES parties(id),\n  promotion_code TEXT REFERENCES promotions(code), base_cents INTEGER NOT NULL, discount_cents INTEGER NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('Pending','Paid','Failed')),\n  checked_at TEXT, CHECK (discount_cents BETWEEN 0 AND base_cents)\n);\nCREATE TABLE IF NOT EXISTS wheel_events (\n  id TEXT PRIMARY KEY, label TEXT NOT NULL, theme TEXT NOT NULL, starts_at TEXT, ends_at TEXT\n);\nCREATE TABLE IF NOT EXISTS cabs (\n  id TEXT PRIMARY KEY, boarding_group TEXT NOT NULL CHECK (boarding_group IN ('A','B','C')),\n  capacity INTEGER NOT NULL CHECK (capacity BETWEEN 1 AND 6), specialty TEXT NOT NULL, event_id TEXT REFERENCES wheel_events(id)\n);\nCREATE TABLE IF NOT EXISTS queue_entries (\n  id INTEGER PRIMARY KEY AUTOINCREMENT, party_id TEXT NOT NULL UNIQUE REFERENCES parties(id),\n  ticket_id TEXT NOT NULL UNIQUE REFERENCES transactions(id),\n  status TEXT NOT NULL CHECK (status IN ('Queued','Allocated','Complete')), joined_at TEXT NOT NULL\n);\nCREATE TABLE IF NOT EXISTS allocations (\n  id TEXT PRIMARY KEY, run TEXT NOT NULL, queue_id INTEGER NOT NULL UNIQUE REFERENCES queue_entries(id),\n  cab_id TEXT NOT NULL REFERENCES cabs(id), status TEXT NOT NULL CHECK (status IN ('Ready','Boarded','Complete')),\n  boarded_at TEXT, unloaded_at TEXT\n);\nCREATE UNIQUE INDEX IF NOT EXISTS one_active_allocation_per_cab_per_run\n  ON allocations(run,cab_id) WHERE status IN ('Ready','Boarded');\nCREATE TABLE IF NOT EXISTS actions (\n  run TEXT NOT NULL, action_key TEXT NOT NULL, payload TEXT NOT NULL, party_id TEXT REFERENCES parties(id),\n  PRIMARY KEY (run,action_key)\n);\nINSERT OR IGNORE INTO wheel_events VALUES\n  ('seasonal','Seasonal special','Seasonal',NULL,NULL),\n  ('drone','Drone show','Live Events','2026-11-29T16:00:00+00:00','2026-11-29T17:00:00+00:00');\nINSERT OR IGNORE INTO cabs VALUES\n  ('A1','A',6,'Karaoke','seasonal'), ('A2','A',6,'Standard',NULL), ('A3','A',4,'Standard',NULL),\n  ('B1','B',5,'Karaoke',NULL), ('B2','B',4,'Standard',NULL), ('B3','B',5,'Standard',NULL),\n  ('C1','C',6,'Karaoke','drone'), ('C2','C',5,'Standard',NULL), ('C3','C',4,'Standard',NULL);\nINSERT OR IGNORE INTO promotions VALUES\n  ('ARCADE50','Amazing Arcade','percent',50), ('BC001','Bumper Cars','fixed',1000);\n\n");
+db.exec("PRAGMA foreign_keys = ON;\nCREATE TABLE IF NOT EXISTS parties (\n  id TEXT PRIMARY KEY, run TEXT NOT NULL, name TEXT NOT NULL,\n  size INTEGER NOT NULL CHECK (size BETWEEN 1 AND 6),\n  lane TEXT NOT NULL CHECK (lane IN ('Normal','Fast Pass')),\n  session_id TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL,\n  arrival_mode TEXT NOT NULL CHECK (arrival_mode IN ('Walk','Bus','Bike','Car','Other','Unknown'))\n);\nCREATE TABLE IF NOT EXISTS people (\n  id TEXT PRIMARY KEY, party_id TEXT NOT NULL REFERENCES parties(id), name TEXT NOT NULL\n);\nCREATE TABLE IF NOT EXISTS promotions (\n  code TEXT PRIMARY KEY, partner TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('percent','fixed')),\n  amount INTEGER NOT NULL CHECK (amount >= 0)\n);\nCREATE TABLE IF NOT EXISTS transactions (\n  id TEXT PRIMARY KEY, party_id TEXT NOT NULL UNIQUE REFERENCES parties(id),\n  promotion_code TEXT REFERENCES promotions(code), base_cents INTEGER NOT NULL, discount_cents INTEGER NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('Pending','Paid','Failed')),\n  checked_at TEXT, CHECK (discount_cents BETWEEN 0 AND base_cents)\n);\nCREATE TABLE IF NOT EXISTS wheel_events (\n  id TEXT PRIMARY KEY, label TEXT NOT NULL, theme TEXT NOT NULL, starts_at TEXT, ends_at TEXT\n);\nCREATE TABLE IF NOT EXISTS cabs (\n  id TEXT PRIMARY KEY, boarding_group TEXT NOT NULL CHECK (boarding_group IN ('A','B','C')),\n  capacity INTEGER NOT NULL CHECK (capacity BETWEEN 1 AND 6), specialty TEXT NOT NULL, event_id TEXT REFERENCES wheel_events(id)\n);\nCREATE TABLE IF NOT EXISTS queue_entries (\n  id INTEGER PRIMARY KEY AUTOINCREMENT, party_id TEXT NOT NULL UNIQUE REFERENCES parties(id),\n  ticket_id TEXT NOT NULL UNIQUE REFERENCES transactions(id),\n  status TEXT NOT NULL CHECK (status IN ('Queued','Allocated','Complete')), joined_at TEXT NOT NULL\n);\nCREATE TABLE IF NOT EXISTS allocations (\n  id TEXT PRIMARY KEY, run TEXT NOT NULL, queue_id INTEGER NOT NULL UNIQUE REFERENCES queue_entries(id),\n  cab_id TEXT NOT NULL REFERENCES cabs(id), status TEXT NOT NULL CHECK (status IN ('Ready','Boarded','Complete')),\n  boarded_at TEXT, unloaded_at TEXT\n);\nCREATE UNIQUE INDEX IF NOT EXISTS one_active_allocation_per_cab_per_run\n  ON allocations(run,cab_id) WHERE status IN ('Ready','Boarded');\nCREATE TABLE IF NOT EXISTS actions (\n  run TEXT NOT NULL, action_key TEXT NOT NULL, payload TEXT NOT NULL, party_id TEXT REFERENCES parties(id),\n  PRIMARY KEY (run,action_key)\n);\nINSERT OR IGNORE INTO wheel_events VALUES\n  ('seasonal','Seasonal special','Seasonal',NULL,NULL),\n  ('drone','Drone show','Live Events','2026-11-29T16:00:00+00:00','2026-11-29T17:00:00+00:00');\nINSERT OR IGNORE INTO cabs VALUES\n  ('A1','A',6,'Karaoke','seasonal'), ('A2','A',6,'Standard',NULL), ('A3','A',4,'Standard',NULL),\n  ('B1','B',5,'Karaoke',NULL), ('B2','B',4,'Standard',NULL), ('B3','B',5,'Standard',NULL),\n  ('C1','C',6,'Karaoke','drone'), ('C2','C',5,'Standard',NULL), ('C3','C',4,'Standard',NULL);\nINSERT OR IGNORE INTO promotions(code,partner,kind,amount) VALUES\n  ('ARCADE50','Amazing Arcade','percent',50), ('BC001','Bumper Cars','fixed',1000);\n\n");
 const save=()=>{const bytes=db.export();let s='';for(let i=0;i<bytes.length;i+=0x8000)s+=String.fromCharCode(...bytes.subarray(i,i+0x8000));localStorage.setItem(KEY,btoa(s));};
 const clean=v=>v.map(x=>x===undefined?null:x);
 const adapter={
@@ -107,7 +115,8 @@ window.__parkReady(async (input,init={})=>{
   let db=null, selected='', last=null, busy=false, savedRuns=[];
   let table='parties', inspected='', page=0, changes=new Set();
   const cabs=['A1','A2','A3','B1','B2','B3','C1','C2','C3'];
-  const names={parties:'Parties',people:'People',transactions:'Transactions',queue_entries:'Queue entries',allocations:'Allocations',cabs:'Cabs',promotions:'Promotions',wheel_events:'Wheel events'};
+  const names={parties:'Parties',people:'People',transactions:'Transactions',queue_entries:'Queue entries',allocations:'Allocations',cabs:'Cabs',promotions:'Promotions',wheel_events:'Wheel events',perks:'Partner perks'};
+  const BIKE_DOCKS=12;
   const payFmt=value=>new Intl.NumberFormat('en-GB',{maximumFractionDigits:2}).format(value/100)+' units';
   const esc=value=>String(value??'').replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]));
   const describe=(d,key,id)=>d[key].find(row=>String(row.id)===String(id));
@@ -125,16 +134,30 @@ window.__parkReady(async (input,init={})=>{
   const recordKey=(t,r)=>t+':'+(r.id??r.code);
   const links=(type,row)=>{
     const pair=(label,target,id)=>id==null?'':esc(label)+' <button class="ref" data-table="'+target+'" data-id="'+esc(id)+'">'+esc(id)+'</button>';
-    const model={parties:[['Ticket','transactions',db.transactions.find(t=>t.party_id===row.id)?.id]],people:[['Party','parties',row.party_id]],transactions:[['Party','parties',row.party_id],['Voucher','promotions',row.promotion_code]],queue_entries:[['Party','parties',row.party_id],['Ticket','transactions',row.ticket_id]],allocations:[['Queue','queue_entries',row.queue_id],['Cab','cabs',row.cab_id]],cabs:[['Allocation','allocations',row.current_allocation],['Event','wheel_events',row.event_id]]};
+    const model={parties:[['Ticket','transactions',db.transactions.find(t=>t.party_id===row.id)?.id]],people:[['Party','parties',row.party_id]],transactions:[['Party','parties',row.party_id],['Voucher','promotions',row.promotion_code]],queue_entries:[['Party','parties',row.party_id],['Ticket','transactions',row.ticket_id]],allocations:[['Queue','queue_entries',row.queue_id],['Cab','cabs',row.cab_id]],cabs:[['Allocation','allocations',row.current_allocation],['Event','wheel_events',row.event_id]],perks:[['Party','parties',row.party_id],['Ticket','transactions',row.transaction_id]]};
+    if(type==='allocations')model.allocations.push(['Show','wheel_events',row.show_event]);
     return (model[type]??[]).map(a=>pair(...a)).filter(Boolean).join('<br>')||'—';
   };
   function details(type,r){
-    return ({parties:()=>[r.name,r.size+' riders · '+r.lane,r.arrival_mode+' · '+r.session_id],people:()=>[r.name],
-     transactions:()=>[r.status+(r.checked_at?' · Checked':''),payFmt(r.base_cents-r.discount_cents)+(r.discount_cents?' · '+payFmt(r.discount_cents)+' off':'')],
-     queue_entries:()=>[r.status,r.lane+' · '+r.size+' riders'],allocations:()=>[r.status,r.cab_id],
+    return ({parties:()=>[r.name,r.size+' riders · '+r.lane,r.arrival_mode+' · heard via '+(r.referral??'Unknown'),r.session_id],people:()=>[r.name],
+     transactions:()=>[r.status+(r.checked_at?' · Checked':''),payFmt(r.base_cents-r.discount_cents)+(r.discount_cents?' · '+payFmt(r.discount_cents)+' off':''),...(r.arcade_points!=null?['Arcade points '+r.arcade_points]:[]),...(r.member_id?['Card '+r.member_id]:[])],
+     queue_entries:()=>[r.status,r.lane+' · '+r.size+' riders'],allocations:()=>[r.status,r.cab_id+(r.show_event?' · show ride':'')],
      cabs:()=>[r.aboard+'/'+r.capacity+' aboard · '+r.boarding_group,r.specialty],
-     promotions:()=>[r.partner,r.kind==='percent'?r.amount+'%':payFmt(r.amount)],
-     wheel_events:()=>[r.label,r.theme,r.starts_at?new Date(r.starts_at).toLocaleString('en-GB',{timeZone:'Europe/London'}):'Schedule TBD']})[type]();
+     promotions:()=>[r.partner,(r.kind==='percent'?r.amount+'%':payFmt(r.amount))+(r.single_use?' · single use':'')+(r.min_points!=null?' · '+r.min_points+'+ points':'')+(r.needs_member?' · membership card':'')],
+     wheel_events:()=>[r.label,r.theme,showTime(r)],
+     perks:()=>[r.partner+' · '+r.status,r.offer,'Code '+r.code]})[type]();
+  }
+  const showTime=e=>!e.starts_at?'Schedule TBD':e.starts_at.length===5?'Daily '+e.starts_at+'–'+e.ends_at+' London':new Date(e.starts_at).toLocaleString('en-GB',{timeZone:'Europe/London'});
+  function drawPerks(s){
+    const box=$('perks'),paid=s.ticket?.status==='Paid';
+    box.hidden=!s.party||!paid;
+    if(box.hidden){box.innerHTML='';return;}
+    const mine=db.perks.filter(p=>p.party_id===s.party.id);
+    const italian=mine.some(p=>p.partner==='Italian Place');
+    box.innerHTML='<p class="sub">Partner perks for '+esc(s.party.name)+'</p>'+
+      (mine.map(p=>'<div class="row" style="align-items:center;margin-top:4px"><span>'+esc(p.partner)+': '+esc(p.offer)+' · <code>'+esc(p.code)+'</code> · '+esc(p.status)+'</span>'+
+        (p.status==='Redeemed'?'':' <button data-redeem="'+esc(p.id)+'"'+(busy?' disabled':'')+'>Mark redeemed</button>')+'</div>').join('')||'<p class="sub">No perks yet.</p>')+
+      (italian?'':'<div class="row" style="margin-top:6px"><button data-register'+(busy?' disabled':'')+'>Italian Place: register transaction '+esc(s.ticket.id)+' as eligible</button></div>');
   }
   function drawRows(){
     const rows=db[table],max=Math.max(1,Math.ceil(rows.length/5));
@@ -149,7 +172,14 @@ window.__parkReady(async (input,init={})=>{
   function render(){
     if(!db)return;
     const s=current(),step=stage(s),size=s.party?.size??0,eligible=db.cabs.filter(c=>!c.current_allocation&&c.capacity>=size&&(size>=4?c.boarding_group==='C':c.boarding_group!=='C'));
-    const previous=$('cab').value;
+    const previous=$('cab').value,offer=$('offer').value;
+    $('offer').innerHTML='<option value="">No voucher</option>'+db.promotions.map(p=>'<option value="'+esc(p.code)+'">'+esc(p.code+' · '+p.partner+' · '+(p.kind==='percent'?p.amount+'%':payFmt(p.amount)))+'</option>').join('');
+    $('offer').value=db.promotions.some(p=>p.code===offer)?offer:'';
+    const promo=db.promotions.find(p=>p.code===$('offer').value);
+    $('pointsField').hidden=step!=='issue'||promo?.min_points==null;
+    $('memberField').hidden=step!=='issue'||!promo?.needs_member;
+    $('clockField').hidden=step!=='board';
+    drawPerks(s);
     $('party').innerHTML='<option value="">Choose a party</option>'+db.parties.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+' · '+p.size+'</option>').join('');
     $('party').value=selected;
     $('offerField').hidden=step!=='issue';$('cabField').hidden=step!=='allocate';
@@ -163,8 +193,13 @@ window.__parkReady(async (input,init={})=>{
     const completed=db.allocations.filter(x=>x.status==='Complete');
     const riders=completed.reduce((sum,a)=>sum+(describe(db,'parties',a.party_id)?.size||0),0);
     const wait=db.queue_entries.filter(q=>q.status==='Queued');
+    const bikes=db.parties.filter(p=>p.arrival_mode==='Bike'&&db.queue_entries.find(q=>q.party_id===p.id)?.status!=='Complete').reduce((sum,p)=>sum+p.size,0);
+    const referrals=Object.entries(Object.groupBy(db.parties,p=>p.referral??'Unknown')).map(([r,ps])=>r+' '+ps.length).join(', ');
+    const perkUse=Object.entries(Object.groupBy(db.perks,p=>p.partner)).map(([p,rows])=>p+' '+rows.length).join(', ');
     const list=[['Completed riders',riders],['Simulated revenue',payFmt(paid.reduce((sum,t)=>sum+t.base_cents-t.discount_cents,0))],
-      ['Paid vouchers',paid.filter(t=>t.promotion_code).length],['Normal / Fast Pass',wait.filter(q=>q.lane==='Normal').length+' / '+wait.filter(q=>q.lane==='Fast Pass').length]];
+      ['Paid vouchers',paid.filter(t=>t.promotion_code).length],['Normal / Fast Pass',wait.filter(q=>q.lane==='Normal').length+' / '+wait.filter(q=>q.lane==='Fast Pass').length],
+      ['Bike rack',bikes+' / '+BIKE_DOCKS+' docks'],['Bus arrivals',db.parties.filter(p=>p.arrival_mode==='Bus').reduce((sum,p)=>sum+p.size,0)+' riders'],
+      ['Show rides',db.allocations.filter(a=>a.show_event&&a.status!=='Ready').length],['Partner perks',db.perks.length+' issued · '+db.perks.filter(p=>p.status==='Redeemed').length+' redeemed']];
     $('stats').innerHTML=list.map(([l,v])=>'<div>'+esc(l)+' <strong>'+esc(v)+'</strong></div>').join('');
     const load=Object.entries(Object.groupBy([...completed,...db.allocations.filter(a=>a.status==='Boarded')],a=>a.cab_id))
       .map(([id,rides])=>id+' '+rides.reduce((sum,a)=>sum+(describe(db,'parties',a.party_id)?.size??0),0)+' riders').join(', ');
@@ -172,8 +207,8 @@ window.__parkReady(async (input,init={})=>{
       .map(([mode,parties])=>mode+' '+parties.reduce((sum,p)=>sum+p.size,0)).join(', ');
     const vouchers=Object.entries(Object.groupBy(paid.filter(t=>t.promotion_code),t=>t.promotion_code))
       .map(([code,uses])=>code+' × '+uses.length).join(', ');
-    $('breakdown').innerHTML=['Riders by cab: '+(load||'No rides yet'),'Riders by arrival mode: '+(modes||'No arrivals yet'),'Paid vouchers: '+(vouchers||'No redemptions yet')].map(esc).join('<br>');
-    $('events').textContent=db.wheel_events.map(e=>e.label+(e.starts_at?' · 16:00–17:00 London (demo schedule)':'')).join(' / ');
+    $('breakdown').innerHTML=['Riders by cab: '+(load||'No rides yet'),'Riders by arrival mode: '+(modes||'No arrivals yet'),'Paid vouchers: '+(vouchers||'No redemptions yet'),'Parties by referral: '+(referrals||'No parties yet'),'Partner perks: '+(perkUse||'None issued yet')].map(esc).join('<br>');
+    $('events').textContent='Show schedule: '+db.wheel_events.map(e=>e.label+' ('+e.theme+') · '+showTime(e)).join(' / ');
     drawRows(); paint();
   }
   async function fetchDb(action){
@@ -191,7 +226,7 @@ window.__parkReady(async (input,init={})=>{
       if(!selected&&db.parties.length)selected=db.parties[0].id;
       if(action){
         last=action;
-        const byAction={add:'parties',issue:'transactions',pay:'transactions',fail:'transactions',check:'transactions',queue:'queue_entries',allocate:'allocations',board:'cabs',finish:'allocations'};
+        const byAction={add:'parties',issue:'transactions',pay:'transactions',fail:'transactions',check:'transactions',queue:'queue_entries',allocate:'allocations',board:'cabs',finish:'allocations',register:'perks',redeem:'perks'};
         table=byAction[action.type]??table;inspected='';
         page=Math.floor(Math.max(0,db[table].findIndex(row=>changes.has(recordKey(table,row))))/5);
       }
@@ -211,11 +246,23 @@ window.__parkReady(async (input,init={})=>{
     if(!type||busy)return;
     void fetchDb({key:crypto.randomUUID(),type,party:selected,...extra});
   }
-  $('intake').onsubmit=event=>{event.preventDefault();submit('add',{name:$('partyName').value.trim()||'Party '+((db?.parties.length??0)+1),size:Number($('size').value),lane:$('lane').value,mode:$('mode').value});};
+  $('intake').onsubmit=event=>{event.preventDefault();submit('add',{name:$('partyName').value.trim()||'Party '+((db?.parties.length??0)+1),size:Number($('size').value),lane:$('lane').value,mode:$('mode').value,referral:$('referral').value});};
   $('party').onchange=()=>{selected=$('party').value;render();};
   $('cab').onchange=()=>{$('action').disabled=busy||!$('cab').value;};
   $('table').onchange=()=>{table=$('table').value;page=0;inspected='';drawRows();};
-  $('action').onclick=()=>submit(stage(current()),{code:$('offer').value,cab:$('cab').value});
+  $('action').onclick=()=>{
+    const step=stage(current()),extra={code:$('offer').value,cab:$('cab').value};
+    if(step==='issue'&&!$('pointsField').hidden)extra.points=$('points').value===''?null:Number($('points').value);
+    if(step==='issue'&&!$('memberField').hidden)extra.member=$('member').value.trim();
+    if(step==='board'&&$('clock').value)extra.clock=$('clock').value;
+    submit(step,extra);
+  };
+  $('offer').onchange=()=>render();
+  $('perks').onclick=event=>{
+    const button=event.target.closest('button');if(!button)return;
+    if(button.dataset.redeem)submit('redeem',{perk:button.dataset.redeem});
+    else if('register' in button.dataset)submit('register');
+  };
   $('fail').onclick=()=>submit('fail');
   $('replay').onclick=()=>{if(last)void fetchDb(last);};
   $('runs').onchange=()=>{

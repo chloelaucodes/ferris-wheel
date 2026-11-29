@@ -49,6 +49,6 @@ INSERT OR IGNORE INTO cabs VALUES
   ('A1','A',6,'Karaoke','seasonal'), ('A2','A',6,'Standard',NULL), ('A3','A',4,'Standard',NULL),
   ('B1','B',5,'Karaoke',NULL), ('B2','B',4,'Standard',NULL), ('B3','B',5,'Standard',NULL),
   ('C1','C',6,'Karaoke','drone'), ('C2','C',5,'Standard',NULL), ('C3','C',4,'Standard',NULL);
-INSERT OR IGNORE INTO promotions VALUES
+INSERT OR IGNORE INTO promotions(code,partner,kind,amount) VALUES
   ('ARCADE50','Amazing Arcade','percent',50), ('BC001','Bumper Cars','fixed',1000);
 

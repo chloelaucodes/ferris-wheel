@@ -4,12 +4,47 @@ const now = () => new Date().toISOString();
 const json = (body,status=200) => Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 class DemoError extends Error { constructor(message, status=409) { super(message);this.status=status; } }
 const insist = (condition,message,status) => { if(!condition)throw new DemoError(message,status); };
+export const BIKE_DOCKS = 12;
+export const REFERRALS = ['Unknown','Social Media','Friend','Partner module','Walk-up'];
+const londonClock = () => new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
+const FEATURES_SQL = `
+CREATE TABLE IF NOT EXISTS perks (
+  id TEXT PRIMARY KEY, run TEXT NOT NULL, party_id TEXT NOT NULL REFERENCES parties(id),
+  transaction_id TEXT NOT NULL REFERENCES transactions(id), partner TEXT NOT NULL, code TEXT NOT NULL, offer TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('Issued','Eligible','Redeemed')), issued_at TEXT NOT NULL,
+  UNIQUE (transaction_id, partner)
+);
+UPDATE promotions SET single_use=1 WHERE code='BC001';
+UPDATE promotions SET min_points=500 WHERE code='ARCADE50';
+INSERT OR IGNORE INTO promotions(code,partner,kind,amount,single_use,min_points,needs_member) VALUES
+  ('BC002','Bumper Cars','fixed',1000,1,NULL,0), ('BC003','Bumper Cars','fixed',1000,1,NULL,0),
+  ('GAMESBUNDLE','Games Bundle','percent',20,0,NULL,1), ('SOCIAL10','Social Media','percent',10,0,NULL,0);
+UPDATE wheel_events SET label='Drone show',theme='Live Shows',starts_at='19:00',ends_at='19:30' WHERE id='drone';
+INSERT OR IGNORE INTO wheel_events VALUES ('falconry','Falconry show','Mini Zoo','15:00','15:30');
+UPDATE cabs SET event_id='falconry' WHERE id='B1' AND event_id IS NULL;
+`;
 
 export function createParkEngine(db) {
   const get=(sql,...values)=>db.prepare(sql).get(...values);
   const all=(sql,...values)=>db.prepare(sql).all(...values);
   const run=(sql,...values)=>db.prepare(sql).run(...values);
   const groupFor=(size,group)=>size>=4?group==='C':group==='A'||group==='B';
+  migrate();
+
+  // Partner-module features (Connections Made). Columns are added in place so older demo databases keep working.
+  function migrate() {
+    const add=(table,column,definition)=>{
+      if(!all(`PRAGMA table_info(${table})`).some(c=>c.name===column))db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    };
+    add('parties','referral',"TEXT NOT NULL DEFAULT 'Unknown'");
+    add('transactions','arcade_points','INTEGER');
+    add('transactions','member_id','TEXT');
+    add('promotions','single_use','INTEGER NOT NULL DEFAULT 0');
+    add('promotions','min_points','INTEGER');
+    add('promotions','needs_member','INTEGER NOT NULL DEFAULT 0');
+    add('allocations','show_event','TEXT');
+    db.exec(FEATURES_SQL);
+  }
 
   function listRuns() {
     return all(`SELECT recent.run,recent.parties,recent.started_at,
@@ -30,6 +65,7 @@ export function createParkEngine(db) {
         FROM cabs LEFT JOIN allocations ON allocations.cab_id=cabs.id AND allocations.run=? AND allocations.status IN ('Ready','Boarded')
         LEFT JOIN queue_entries ON queue_entries.id=allocations.queue_id LEFT JOIN parties ON parties.id=queue_entries.party_id ORDER BY cabs.id`,context),
       promotions:all('SELECT * FROM promotions ORDER BY code'),
+      perks:all('SELECT * FROM perks WHERE run=? ORDER BY issued_at,rowid',context),
       wheel_events:all('SELECT * FROM wheel_events ORDER BY ends_at IS NULL,starts_at')
     };
   }
@@ -40,11 +76,27 @@ export function createParkEngine(db) {
     insist(['Normal','Fast Pass'].includes(form.lane),'Choose Normal or Fast Pass.',400);
     const mode=form.mode??'Unknown';
     insist(['Walk','Bus','Bike','Car','Other','Unknown'].includes(mode),'Choose an arrival mode.',400);
+    const referral=form.referral??'Unknown';
+    insist(REFERRALS.includes(referral),'Choose how the party heard about the wheel.',400);
     insist(get('SELECT count(*) AS total FROM parties WHERE run=?',context).total<24,'Open a new demo run to add more than 24 parties.');
+    if(mode==='Bike'){
+      const docked=bikesDocked(context);
+      insist(docked+form.size<=BIKE_DOCKS,'Bike rack full: '+(BIKE_DOCKS-docked)+' of '+BIKE_DOCKS+' docks free.');
+    }
     const party=createId('P');
-    run('INSERT INTO parties VALUES (?,?,?,?,?,?,?,?)',party,context,name,form.size,form.lane,createId('S'),now(),mode);
+    run('INSERT INTO parties(id,run,name,size,lane,session_id,created_at,arrival_mode,referral) VALUES (?,?,?,?,?,?,?,?,?)',
+      party,context,name,form.size,form.lane,createId('S'),now(),mode,referral);
     for(let i=1;i<=form.size;i++)run('INSERT INTO people VALUES (?,?,?)',createId('V'),party,name+' · Rider '+i);
     return party;
+  }
+  // Rental bikes stay docked at the wheel's rack until that party's ride is complete.
+  function bikesDocked(context) {
+    return get(`SELECT coalesce(sum(parties.size),0) AS docked FROM parties LEFT JOIN queue_entries ON queue_entries.party_id=parties.id
+      WHERE parties.run=? AND parties.arrival_mode='Bike' AND coalesce(queue_entries.status,'')!='Complete'`,context).docked;
+  }
+  function perk(context,party,ticket,partner,code,offer,status='Issued') {
+    run(`INSERT OR IGNORE INTO perks(id,run,party_id,transaction_id,partner,code,offer,status,issued_at) VALUES (?,?,?,?,?,?,?,?,?)`,
+      createId('PK'),context,party.id,ticket.id,partner,code,offer,status,now());
   }
   function advance(context,action) {
     if(action.type==='add')return createParty(context,action);
@@ -60,15 +112,39 @@ export function createParkEngine(db) {
         const code=String(action.code??'').trim().toUpperCase();
         const promo=code?get('SELECT * FROM promotions WHERE code=?',code):null;
         insist(!code||promo,'Discount code not recognised.',400);
+        const points=promo?.min_points!=null?action.points:null;
+        if(promo?.min_points!=null)insist(Number.isInteger(points)&&points>=promo.min_points,
+          promo.code+' needs at least '+promo.min_points+' arcade membership points.',400);
+        const member=promo?.needs_member?String(action.member??'').trim().toUpperCase():null;
+        if(promo?.needs_member)insist(/^[A-Z0-9-]{4,20}$/.test(member),'Enter the games membership card number.',400);
+        if(promo?.single_use)insist(!get(`SELECT transactions.id FROM transactions JOIN parties ON parties.id=transactions.party_id
+          WHERE parties.run=? AND transactions.promotion_code=? AND transactions.status!='Failed'`,context,promo.code),'That prize code has already been used.');
         const discount=promo?Math.min(base,promo.kind==='percent'?Math.round(base*promo.amount/100):promo.amount):0;
-        run('INSERT INTO transactions VALUES (?,?,?,?,?,?,NULL)',createId('TX'),party.id,promo?.code??null,base,discount,'Pending');
+        run(`INSERT INTO transactions(id,party_id,promotion_code,base_cents,discount_cents,status,checked_at,arcade_points,member_id)
+          VALUES (?,?,?,?,?,?,NULL,?,?)`,createId('TX'),party.id,promo?.code??null,base,discount,'Pending',points,member);
         break;
       }
       case 'pay':
       case 'fail':
         insist(ticket&&['Pending','Failed'].includes(ticket.status),'This ticket is not awaiting payment.');
         run('UPDATE transactions SET status=? WHERE id=?',action.type==='pay'?'Paid':'Failed',ticket.id);
+        if(action.type==='pay'){
+          perk(context,party,ticket,'Burger Place','FERRISWHEEL','Free burger');
+          if(party.size>=4)perk(context,party,ticket,'Ice Cream Parlour','PARLOUR10','10% off for parties of 4+');
+        }
         break;
+      case 'register':
+        insist(ticket?.status==='Paid','Only paid transactions can be shared with Italian Place.');
+        insist(!get("SELECT id FROM perks WHERE transaction_id=? AND partner='Italian Place'",ticket.id),'Italian Place already registered this transaction.');
+        perk(context,party,ticket,'Italian Place',createId('IT').toUpperCase(),'Partner voucher for eligible transaction','Eligible');
+        break;
+      case 'redeem': {
+        const item=get('SELECT * FROM perks WHERE id=? AND party_id=?',String(action.perk??''),party.id);
+        insist(item,'Select a perk belonging to this party.',404);
+        insist(item.status!=='Redeemed','That perk has already been redeemed.');
+        run("UPDATE perks SET status='Redeemed' WHERE id=?",item.id);
+        break;
+      }
       case 'check':
         insist(ticket?.status==='Paid'&&!ticket.checked_at,'A paid, unchecked ticket is required.');
         run('UPDATE transactions SET checked_at=? WHERE id=?',now(),ticket.id);
@@ -86,13 +162,18 @@ export function createParkEngine(db) {
         const ahead=all(`SELECT parties.size FROM queue_entries JOIN parties ON parties.id=queue_entries.party_id
           WHERE parties.run=? AND parties.lane=? AND queue_entries.status='Queued' AND queue_entries.id<?`,context,party.lane,entry.id);
         insist(!ahead.some(row=>row.size<=cab.capacity&&groupFor(row.size,cab.boarding_group)),'An earlier eligible party is waiting in this lane.');
-        run('INSERT INTO allocations VALUES (?,?,?,?,?,NULL,NULL)',createId('AL'),context,entry.id,cab.id,'Ready');
+        run('INSERT INTO allocations(id,run,queue_id,cab_id,status) VALUES (?,?,?,?,?)',createId('AL'),context,entry.id,cab.id,'Ready');
         run("UPDATE queue_entries SET status='Allocated' WHERE id=?",entry.id);
         break;
       }
       case 'board':
         insist(allocation?.status==='Ready','Allocate a cab before boarding.');
-        run("UPDATE allocations SET status='Boarded',boarded_at=? WHERE id=?",now(),allocation.id);
+        {
+          // Rides that depart during a scheduled show (London time) are tagged as show rides.
+          const clock=typeof action.clock==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(action.clock)?action.clock:londonClock();
+          const show=get(`SELECT id FROM wheel_events WHERE length(starts_at)=5 AND starts_at<=? AND ends_at>? ORDER BY starts_at LIMIT 1`,clock,clock);
+          run("UPDATE allocations SET status='Boarded',boarded_at=?,show_event=? WHERE id=?",now(),show?.id??null,allocation.id);
+        }
         break;
       case 'finish':
         insist(allocation?.status==='Boarded','The party must be aboard before finishing.');
@@ -106,8 +187,8 @@ export function createParkEngine(db) {
   function execute(context,action) {
     insist(validRun(context),'Invalid demo run.',400);
     insist(action&&validRun(action.key)&&typeof action.type==='string','Invalid action.',400);
-    const {key,type,party,name,size,lane,mode,code,cab}=action;
-    const fingerprint=JSON.stringify({type,party,name,size,lane,mode,code,cab});
+    const {key,type,party,name,size,lane,mode,code,cab,referral,points,member,clock,perk}=action;
+    const fingerprint=JSON.stringify({type,party,name,size,lane,mode,code,cab,referral,points,member,clock,perk});
     db.exec('BEGIN IMMEDIATE;');
     let partyId,replayed=false;
     try {

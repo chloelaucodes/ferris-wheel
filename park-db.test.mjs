@@ -21,7 +21,7 @@ assert.equal(initial.db.parties[0].arrival_mode,'Bus');
 assert.equal(park.execute(run,add).replayed,true);
 assert.equal(park.snapshot(run).parties.length,1);
 assert.throws(()=>park.execute(run,{...add,size:5}),/different action/);
-const issued=send('issue',{party,code:'ARCADE50'}).db.transactions[0];
+const issued=send('issue',{party,code:'ARCADE50',points:500}).db.transactions[0];
 assert.equal(issued.base_cents,12000);
 assert.equal(issued.discount_cents,6000);
 assert.throws(()=>send('queue',{party}),/Check the ticket/);
