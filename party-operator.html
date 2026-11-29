@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ferris Wheel · Local Operator</title>
+<style>
+:root{color-scheme:dark;--base:#101827;--panel:#192438;--ink:#eef5ff;--muted:#afc0da;--line:#415373;--teal:#79e5c8;--sun:#ffe395}*{box-sizing:border-box}
+body{background:var(--base);color:var(--ink);font:15px/1.45 system-ui;margin:0}.wrap{max-width:1180px;padding:18px;margin:auto}h1,h2,p{margin:0}h1{font-size:clamp(1.45rem,4vw,2rem);font-family:ui-monospace,monospace}h2{font-size:1.05rem}
+a{color:var(--teal)}header{display:flex;justify-content:space-between;align-items:center;gap:8px 16px;flex-wrap:wrap;margin-bottom:14px}
+main{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:12px}.panel{background:var(--panel);border:1px solid var(--line);padding:12px;min-width:0}
+.row{display:flex;flex-wrap:wrap;gap:7px;align-items:end}.park{width:100%;height:auto;display:block;image-rendering:pixelated;border:1px solid var(--line);margin:8px 0}
+button,input,select{font:inherit;color:inherit;background:#0f192b;border:1px solid var(--line);border-radius:4px;min-height:40px;padding:5px 7px}
+button{cursor:pointer}button.primary{color:#0d231e;background:var(--teal);font-weight:700;border-color:transparent}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--sun);outline-offset:2px}label{display:grid;gap:3px;color:var(--muted);font-size:.87rem}
+#partyName{width:13ch}#size{width:6ch}.operator{margin-top:9px;padding-top:8px;border-top:1px solid var(--line)}#feedback{margin-top:8px;min-height:2.8em;color:var(--muted)}#feedback.error{color:#ffb0a7}
+.eyebrow{color:var(--teal);font:600 .8rem ui-monospace,monospace}.sub{color:var(--muted);font-size:.88rem}.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;margin:8px 0}.stats div{padding:4px 0;border-bottom:1px solid var(--line)}.stats strong{color:var(--teal)}
+table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:.85rem;margin-top:6px}th,td{padding:5px 3px;vertical-align:top;text-align:left;overflow-wrap:anywhere;border-bottom:1px solid var(--line)}th:first-child{width:25%}th:last-child{width:33%}.changed{background:#244650}.picked{outline:1px solid var(--sun);outline-offset:-1px}.ref{min-height:31px;border:none;background:none;color:var(--teal);padding:2px;text-decoration:underline}.pages{display:flex;justify-content:space-between;align-items:center;margin-top:4px}.pages[hidden],[hidden]{display:none!important}
+details{margin-top:8px;color:var(--muted);font-size:.85rem}summary{cursor:pointer}code{color:var(--sun)}@media(max-width:780px){main{grid-template-columns:1fr}}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+<div class="wrap">
+<header><div><p class="eyebrow">FERRIS WHEEL / OPERATIONS</p><h1>Party boarding demo</h1><p class="sub">Local SQLite · Fictional data · Nine cabs</p></div><div class="row"><label>Demo run <select id="runs"><option value="">Current run</option><option value="clean">Clean DB · Start fresh</option></select></label><a href="/notion-operator">Previous Notion console</a></div></header>
+<main>
+<section class="panel" aria-label="Park and operator controls">
+<h2>Park operator</h2>
+<canvas class="park" id="park" width="320" height="116" role="img" aria-label="Pixel-art park with a ticket booth, queue and nine-cab Ferris wheel"></canvas>
+<form class="row" id="intake">
+<label>Party <input id="partyName" maxlength="42" placeholder="e.g. Moon Crew"></label>
+<label>Size <input id="size" type="number" min="1" max="6" value="4" required></label>
+<label>Queue <select id="lane"><option>Normal</option><option>Fast Pass</option></select></label>
+<label>Arrived by <select id="mode"><option>Unknown</option><option>Walk</option><option>Bus</option><option>Bike</option><option>Car</option><option>Other</option></select></label>
+<button class="primary" type="submit">Add party</button>
+</form>
+<div class="operator row">
+<label>Follow party <select id="party"></select></label>
+<label id="offerField" hidden>Voucher <select id="offer"><option value="">No voucher</option><option value="ARCADE50">ARCADE50 · 50%</option><option value="BC001">BC001 · 10 units</option></select></label>
+<label id="cabField" hidden>Eligible cab <select id="cab"></select></label>
+<button class="primary" id="action" disabled>Issue ticket</button>
+<button id="fail" hidden>Payment failed</button>
+<button id="replay" disabled>Replay last action</button>
+</div>
+<p id="feedback" role="status"></p>
+<p class="sub">Parties of 1–3 can use A/B. Parties of 4–6 use C. Within a lane, the earliest eligible party goes first.</p>
+</section>
+<section class="panel" aria-label="Database monitor">
+<h2>Database monitor</h2>
+<div id="stats" class="stats" aria-live="polite"></div>
+<div class="row"><label>Table <select id="table"></select></label><span class="sub" id="linkHint">Select an ID to follow a relation.</span></div>
+<div id="records"></div>
+<div id="pages" class="pages" hidden><button id="previous">Previous</button><span id="pageLabel"></span><button id="more">Next</button></div>
+<details><summary>Load, voucher and arrival breakdowns</summary><p id="breakdown"></p></details>
+<details><summary>Demo rules and sample campaigns</summary><p>Normal costs 25 units per rider. Fast Pass costs 30. BC001 is a sample 10-unit party discount. ARCADE50 assumes eligibility has already been checked by Arcade. Cab B3 is a provisional correction for the duplicate B2. One party per cab on each departure.</p><p id="events"></p></details>
+</section>
+</main></div>
+<script>
+(() => {
+  const $=id=>document.getElementById(id);
+  const parse=(key,fallback)=>{try{return localStorage.getItem(key)||fallback;}catch{return fallback;}};
+  const put=(key,value)=>{try{localStorage.setItem(key,value);}catch{}};
+  const runPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const requested=new URL(location.href).searchParams.get('run');
+  const remembered=parse('party-demo-run','');
+  let run=requested==='clean'?crypto.randomUUID():runPattern.test(requested??'')?requested:runPattern.test(remembered)?remembered:crypto.randomUUID();
+  function rememberRun(){
+    put('party-demo-run',run);
+    const url=new URL(location.href);
+    url.searchParams.set('run',run);
+    history.replaceState(null,'',url);
+  }
+  rememberRun();
+  let db=null, selected='', last=null, busy=false, savedRuns=[];
+  let table='parties', inspected='', page=0, changes=new Set();
+  const cabs=['A1','A2','A3','B1','B2','B3','C1','C2','C3'];
+  const names={parties:'Parties',people:'People',transactions:'Transactions',queue_entries:'Queue entries',allocations:'Allocations',cabs:'Cabs',promotions:'Promotions',wheel_events:'Wheel events'};
+  const payFmt=value=>new Intl.NumberFormat('en-GB',{maximumFractionDigits:2}).format(value/100)+' units';
+  const esc=value=>String(value??'').replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]));
+  const describe=(d,key,id)=>d[key].find(row=>String(row.id)===String(id));
+  function current(){
+    const party=describe(db,'parties',selected);
+    const ticket=db.transactions.find(row=>row.party_id===selected);
+    const entry=db.queue_entries.find(row=>row.party_id===selected);
+    const allocation=db.allocations.find(row=>row.party_id===selected);
+    return {party,ticket,entry,allocation};
+  }
+  function stage(s){
+    return !s.party?'none':!s.ticket?'issue':s.ticket.status!=='Paid'?'pay':!s.ticket.checked_at?'check':!s.entry?'queue':!s.allocation?'allocate':s.allocation.status==='Ready'?'board':s.allocation.status==='Boarded'?'finish':'done';
+  }
+  const actions={none:'Add a party first',issue:'Issue ticket',pay:'Simulate payment',check:'Check ticket',queue:'Join queue',allocate:'Allocate cab',board:'Board party',finish:'Finish and unload',done:'Ride complete'};
+  const recordKey=(t,r)=>t+':'+(r.id??r.code);
+  const links=(type,row)=>{
+    const pair=(label,target,id)=>id==null?'':esc(label)+' <button class="ref" data-table="'+target+'" data-id="'+esc(id)+'">'+esc(id)+'</button>';
+    const model={parties:[['Ticket','transactions',db.transactions.find(t=>t.party_id===row.id)?.id]],people:[['Party','parties',row.party_id]],transactions:[['Party','parties',row.party_id],['Voucher','promotions',row.promotion_code]],queue_entries:[['Party','parties',row.party_id],['Ticket','transactions',row.ticket_id]],allocations:[['Queue','queue_entries',row.queue_id],['Cab','cabs',row.cab_id]],cabs:[['Allocation','allocations',row.current_allocation],['Event','wheel_events',row.event_id]]};
+    return (model[type]??[]).map(a=>pair(...a)).filter(Boolean).join('<br>')||'—';
+  };
+  function details(type,r){
+    return ({parties:()=>[r.name,r.size+' riders · '+r.lane,r.arrival_mode+' · '+r.session_id],people:()=>[r.name],
+     transactions:()=>[r.status+(r.checked_at?' · Checked':''),payFmt(r.base_cents-r.discount_cents)+(r.discount_cents?' · '+payFmt(r.discount_cents)+' off':'')],
+     queue_entries:()=>[r.status,r.lane+' · '+r.size+' riders'],allocations:()=>[r.status,r.cab_id],
+     cabs:()=>[r.aboard+'/'+r.capacity+' aboard · '+r.boarding_group,r.specialty],
+     promotions:()=>[r.partner,r.kind==='percent'?r.amount+'%':payFmt(r.amount)],
+     wheel_events:()=>[r.label,r.theme,r.starts_at?new Date(r.starts_at).toLocaleString('en-GB',{timeZone:'Europe/London'}):'Schedule TBD']})[type]();
+  }
+  function drawRows(){
+    const rows=db[table],max=Math.max(1,Math.ceil(rows.length/5));
+    page=Math.min(max-1,Math.max(0,page));
+    $('table').innerHTML=Object.entries(names).map(([k,n])=>'<option value="'+k+'">'+n+' ('+db[k].length+')</option>').join('');
+    $('table').value=table;
+    $('records').innerHTML='<table aria-label="'+names[table]+'"><thead><tr><th scope="col">ID</th><th scope="col">Record</th><th scope="col">Relations</th></tr></thead><tbody>'+
+      (rows.slice(page*5,page*5+5).map(r=>'<tr class="'+(changes.has(recordKey(table,r))?'changed ':'')+(String(r.id??r.code)===inspected?'picked':'')+'"><th scope="row">'+esc(r.id??r.code)+'</th><td>'+details(table,r).map(esc).join('<br>')+'</td><td>'+links(table,r)+'</td></tr>').join('')||'<tr><td colspan="3">No records yet</td></tr>')+'</tbody></table>';
+    $('pages').hidden=max===1;$('pageLabel').textContent=(page+1)+' / '+max;
+    $('previous').disabled=page===0;$('more').disabled=page===max-1;
+  }
+  function render(){
+    if(!db)return;
+    const s=current(),step=stage(s),size=s.party?.size??0,eligible=db.cabs.filter(c=>!c.current_allocation&&c.capacity>=size&&(size>=4?c.boarding_group==='C':c.boarding_group!=='C'));
+    const previous=$('cab').value;
+    $('party').innerHTML='<option value="">Choose a party</option>'+db.parties.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+' · '+p.size+'</option>').join('');
+    $('party').value=selected;
+    $('offerField').hidden=step!=='issue';$('cabField').hidden=step!=='allocate';
+    $('cab').innerHTML='<option value="">'+(eligible.length?'Choose a cab':'No eligible cabs')+'</option>'+eligible.map(c=>'<option value="'+c.id+'">'+c.id+' · '+c.capacity+' seats · '+c.specialty+'</option>').join('');
+    if(eligible.some(c=>c.id===previous))$('cab').value=previous;
+    $('action').textContent=actions[step];$('action').disabled=busy||['none','done'].includes(step)||(step==='allocate'&&!$('cab').value);
+    $('fail').hidden=step!=='pay'||s.ticket?.status==='Failed';$('fail').disabled=busy;
+    $('replay').disabled=busy||!last;
+    for(const control of $('intake').elements)control.disabled=busy;
+    const paid=db.transactions.filter(x=>x.status==='Paid');
+    const completed=db.allocations.filter(x=>x.status==='Complete');
+    const riders=completed.reduce((sum,a)=>sum+(describe(db,'parties',a.party_id)?.size||0),0);
+    const wait=db.queue_entries.filter(q=>q.status==='Queued');
+    const list=[['Completed riders',riders],['Simulated revenue',payFmt(paid.reduce((sum,t)=>sum+t.base_cents-t.discount_cents,0))],
+      ['Paid vouchers',paid.filter(t=>t.promotion_code).length],['Normal / Fast Pass',wait.filter(q=>q.lane==='Normal').length+' / '+wait.filter(q=>q.lane==='Fast Pass').length]];
+    $('stats').innerHTML=list.map(([l,v])=>'<div>'+esc(l)+' <strong>'+esc(v)+'</strong></div>').join('');
+    const load=Object.entries(Object.groupBy([...completed,...db.allocations.filter(a=>a.status==='Boarded')],a=>a.cab_id))
+      .map(([id,rides])=>id+' '+rides.reduce((sum,a)=>sum+(describe(db,'parties',a.party_id)?.size??0),0)+' riders').join(', ');
+    const modes=Object.entries(Object.groupBy(db.parties,p=>p.arrival_mode))
+      .map(([mode,parties])=>mode+' '+parties.reduce((sum,p)=>sum+p.size,0)).join(', ');
+    const vouchers=Object.entries(Object.groupBy(paid.filter(t=>t.promotion_code),t=>t.promotion_code))
+      .map(([code,uses])=>code+' × '+uses.length).join(', ');
+    $('breakdown').innerHTML=['Riders by cab: '+(load||'No rides yet'),'Riders by arrival mode: '+(modes||'No arrivals yet'),'Paid vouchers: '+(vouchers||'No redemptions yet')].map(esc).join('<br>');
+    $('events').textContent=db.wheel_events.map(e=>e.label+(e.starts_at?' · 16:00–17:00 London (demo schedule)':'')).join(' / ');
+    drawRows(); paint();
+  }
+  async function fetchDb(action){
+    if(busy)return;
+    busy=true;$('runs').disabled=true;render();$('feedback').className='';
+    $('feedback').textContent=action?'Writing to local SQLite…':'Reading local records…';
+    try{
+      const r=await fetch('/api/demo?run='+encodeURIComponent(run),action?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(action)}:undefined);
+      const result=await r.json();
+      if(!r.ok)throw new Error(result.error||'Local action failed.');
+      const old=new Map(db?Object.entries(db).flatMap(([key,rows])=>rows.map(row=>[recordKey(key,row),JSON.stringify(row)])):[]);
+      db=result.db;savedRuns=result.runs??[];
+      changes=new Set(Object.entries(db).flatMap(([key,rows])=>rows.filter(row=>old.get(recordKey(key,row))!==JSON.stringify(row)).map(row=>recordKey(key,row))));
+      if(result.partyId)selected=result.partyId;
+      if(!selected&&db.parties.length)selected=db.parties[0].id;
+      if(action){
+        last=action;
+        const byAction={add:'parties',issue:'transactions',pay:'transactions',fail:'transactions',check:'transactions',queue:'queue_entries',allocate:'allocations',board:'cabs',finish:'allocations'};
+        table=byAction[action.type]??table;inspected='';
+        page=Math.floor(Math.max(0,db[table].findIndex(row=>changes.has(recordKey(table,row))))/5);
+      }
+      $('feedback').textContent=result.replayed?'Same action key. No duplicate records were written.':action?'Saved to the local database. Updated rows are highlighted.':db.parties.length?'Saved run loaded.':'Clean DB ready. Add a party to begin.';
+    }catch(error){$('feedback').textContent=error.message;$('feedback').className='error';}
+    finally{busy=false;drawRuns();render();}
+  }
+  function drawRuns(){
+    const active=savedRuns.find(row=>row.run===run);
+    $('runs').innerHTML='<option value="'+esc(run)+'">'+esc(active?active.name+' · Current run':'Current run · Empty')+'</option>'+
+      '<option value="clean">Clean DB · Start fresh</option>'+
+      savedRuns.filter(row=>row.run!==run).map(row=>'<option value="'+esc(row.run)+'">'+esc(row.name+' · '+row.parties+(row.parties===1?' party':' parties'))+'</option>').join('');
+    $('runs').value=run;
+    $('runs').disabled=busy;
+  }
+  function submit(type,extra={}){
+    if(!type||busy)return;
+    void fetchDb({key:crypto.randomUUID(),type,party:selected,...extra});
+  }
+  $('intake').onsubmit=event=>{event.preventDefault();submit('add',{name:$('partyName').value.trim()||'Party '+((db?.parties.length??0)+1),size:Number($('size').value),lane:$('lane').value,mode:$('mode').value});};
+  $('party').onchange=()=>{selected=$('party').value;render();};
+  $('cab').onchange=()=>{$('action').disabled=busy||!$('cab').value;};
+  $('table').onchange=()=>{table=$('table').value;page=0;inspected='';drawRows();};
+  $('action').onclick=()=>submit(stage(current()),{code:$('offer').value,cab:$('cab').value});
+  $('fail').onclick=()=>submit('fail');
+  $('replay').onclick=()=>{if(last)void fetchDb(last);};
+  $('runs').onchange=()=>{
+    if(busy)return;
+    const choice=$('runs').value;
+    if(choice!=='clean'&&!runPattern.test(choice))return;
+    run=choice==='clean'?crypto.randomUUID():choice;
+    rememberRun();db=null;selected='';last=null;table='parties';page=0;inspected='';void fetchDb();
+  };
+  $('previous').onclick=()=>{page--;drawRows();};$('more').onclick=()=>{page++;drawRows();};
+  $('records').onclick=event=>{
+    const ref=event.target.closest('[data-table]');
+    if(!ref)return;table=ref.dataset.table;inspected=ref.dataset.id;page=Math.floor(Math.max(0,db[table].findIndex(row=>String(row.id??row.code)===inspected))/5);drawRows();$('table').focus();
+  };
+  const canvas=$('park'),ctx=canvas.getContext('2d'),motion=matchMedia('(prefers-reduced-motion: reduce)');
+  let angle=0,frame=0,previousTime=0;
+  function px(x,y,w,h,color){ctx.fillStyle=color;ctx.fillRect(Math.round(x),Math.round(y),w,h);}
+  function label(text,x,y,color='#ffe395'){ctx.fillStyle=color;ctx.font='bold 7px monospace';ctx.textAlign='center';ctx.fillText(text,x,y);}
+  function line(x,y,x2,y2,color){const steps=Math.max(Math.abs(x2-x),Math.abs(y2-y),1);for(let i=0;i<=steps;i++)px(x+(x2-x)*i/steps,y+(y2-y)*i/steps,2,2,color);}
+  function pixelPerson(x,y,shirt){px(x-2,y-9,5,3,'#f4bb83');px(x-3,y-6,7,4,shirt);px(x-3,y-2,3,2,'#1b233a');px(x+1,y-2,3,2,'#1b233a');}
+  function paint(time){
+    if(!ctx)return;
+    if(frame){cancelAnimationFrame(frame);frame=0;}
+    const active=db?.cabs.some(c=>c.aboard>0),s=db?current():{},step=stage(s);
+    if(time&&previousTime&&active&&!motion.matches)angle+=(time-previousTime)*.00028;
+    previousTime=time||0;
+    px(0,0,320,116,'#263755');px(0,44,320,45,'#3d5273');px(0,87,320,29,'#455d56');px(0,92,320,12,'#856d7c');
+    for(let x=4;x<320;x+=11)px(x,98,3,1,'#b39491');
+    for(let x=12;x<320;x+=27)px(x,9+(x%19),1,2,'#ffe395');
+    px(14,72,38,18,'#a8646c');px(20,75,26,12,'#f7c088');for(let i=0;i<5;i++)px(13+i*8,68,8,5,i%2?'#fff0af':'#cd7185');
+    label('TICKETS',33,63);px(65,76,22,14,'#8390b8');px(69,78,13,6,'#253849');label('CHECK',76,71);
+    const lanes=['Normal','Fast Pass'];
+    lanes.forEach((lane,i)=>{const y=70+i*15;px(93,y,57,2,i?'#e4b7fd':'#9fadc8');label(i?'FAST PASS':'NORMAL',122,y-3);
+      const queue=db?.queue_entries.filter(q=>q.status==='Queued'&&q.lane===lane)??[];
+      queue.slice(0,6).forEach((q,index)=>pixelPerson(96+index*9,y+12,q.party_id===selected?'#79e5c8':i?'#caa1e6':'#ea9da3'));
+    });
+    const center=[222,47], radius=34, points=cabs.map((_,i)=>[center[0]+Math.cos(i*Math.PI*2/9+angle)*radius,center[1]+Math.sin(i*Math.PI*2/9+angle)*radius]);
+    line(200,89,...center,'#7185a6');line(245,89,...center,'#7185a6');px(191,89,62,3,'#79e5c8');
+    points.forEach(([x,y],i)=>{line(...center,x,y,'#7695c0');line(x,y,...points[(i+1)%9],'#97b6d6');});
+    points.forEach(([x,y],i)=>{const cab=db?.cabs.find(c=>c.id===cabs[i]);px(x-7,y-3,15,9,'#172139');px(x-6,y-2,13,7,cab?.aboard?'#79e5c8':s.allocation?.cab_id===cabs[i]?'#ffe395':'#a7a1da');label(cabs[i],x,y+4,'#172139');});
+    label('BOARD',221,105);px(281,76,25,4,'#79ab84');px(281,80,3,11,'#79ab84');px(303,80,3,11,'#79ab84');label('EXIT',293,72);
+    const locations={issue:13,pay:54,check:88,queue:91,allocate:null,board:183,finish:null,done:294};
+    if(locations[step]!=null){pixelPerson(locations[step],99,'#79e5c8');px(locations[step]-1,85,3,2,'#ffe395');}
+    canvas.setAttribute('aria-label','Pixel park: '+(s.party?s.party.name+' — '+actions[step]:'choose a party')+(active?'. Wheel is turning.':''));
+    if(active&&!motion.matches)frame=requestAnimationFrame(paint);
+  }
+  motion.addEventListener('change',()=>paint());
+  void fetchDb();
+})();
+</script></html>
